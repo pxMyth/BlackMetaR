@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Revisions before the desktop binary was renamed build `FlClashCore`.
-const BINARY_NAMES: [&str; 2] = ["concord", "FlClashCore"];
+const BINARY_NAMES: [&str; 3] = ["blackmetar", "concord", "FlClashCore"];
 
 pub fn build(rev: &str) -> Result<PathBuf, String> {
     let root = PathBuf::from(git(None, &["rev-parse", "--show-toplevel"])?);

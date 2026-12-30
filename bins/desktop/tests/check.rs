@@ -4,7 +4,7 @@ use std::process::Command;
 use serde_json::Value;
 
 fn check(config: &Path, document: bool) -> (Option<i32>, Value) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_concord"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_blackmetar"));
     command.args(["-t", "-c"]).arg(config);
     if document {
         command.arg("--document");

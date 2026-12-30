@@ -1,4 +1,4 @@
-//! `concord -t -c <file>`: loads a profile without running it and prints, as JSON, what applying
+//! `blackmetar -t -c <file>`: loads a profile without running it and prints, as JSON, what applying
 //! it would warn about. Exits 0 when it loads and 1 when it does not, as mihomo's `-t`.
 
 use std::process::ExitCode;
@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use serde_json::json;
 
 pub const USAGE: &str = "\
-Usage: concord -t -c <file> [--android] [--document]
+Usage: blackmetar -t -c <file> [--android] [--document]
 
   -c, --config <file>  The Clash profile to check
       --android        Check it as the Android build loads it

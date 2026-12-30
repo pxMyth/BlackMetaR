@@ -39,7 +39,7 @@ fn write(level: Level, message: &str) {
             0,
             level as c_int,
             0,
-            c"concord".as_ptr(),
+            c"BlackMetaR".as_ptr(),
             c"%{public}s".as_ptr(),
             text.as_ptr(),
         );

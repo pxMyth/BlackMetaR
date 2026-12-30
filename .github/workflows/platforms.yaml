@@ -148,8 +148,8 @@ jobs:
       - name: Install CA certificates
         uses: ./.github/actions/ca-bundle
 
-      - name: Build release libconcord.so
+      - name: Build release libblackmetar.so
         run: cargo run --locked -p xtask -- dist --target ${{ matrix.target }} --out target/dist
 
       - name: Check library size
-        run: cargo run --locked -p xtask -- check-size target/dist/libconcord.so ${{ matrix.budget }}
+        run: cargo run --locked -p xtask -- check-size target/dist/libblackmetar.so ${{ matrix.budget }}

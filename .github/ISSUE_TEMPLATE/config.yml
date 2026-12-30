@@ -10,4 +10,4 @@ contact_links:
     url: https://github.com/concord-net/concord/blob/main/docs/usage.md#embedding
     about: >-
       Report an app's own screens and features to that app's repository. Open an issue here only after reproducing
-      the problem with the standalone `concord run`.
+      the problem with the standalone `blackmetar run`.

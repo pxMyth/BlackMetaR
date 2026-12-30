@@ -9,7 +9,7 @@ description = "Concord as an Android library with a C ABI"
 repository.workspace = true
 
 [lib]
-name = "concord"
+name = "blackmetar"
 crate-type = ["cdylib", "rlib"]
 doctest = false
 

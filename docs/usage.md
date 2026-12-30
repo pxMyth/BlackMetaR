@@ -1,16 +1,16 @@
-# Using Concord
+# Using BlackMetaR
 
 ## Building
 
-Concord is built from source. The Rust toolchain is pinned in `rust-toolchain.toml` and installed by `rustup` on
+BlackMetaR is built from source. The Rust toolchain is pinned in `rust-toolchain.toml` and installed by `rustup` on
 first use. Run cargo from the repository root:
 
 ```sh
 cargo build --release -p concord-desktop
 ```
 
-The executable is written to `target/release/concord` (`concord.exe` on Windows). A release build uses link-time
-optimisation and takes several minutes. Run `concord --version` to print the product version. To set it,
+The executable is written to `target/release/blackmetar` (`blackmetar.exe` on Windows). A release build uses link-time
+optimisation and takes several minutes. Run `blackmetar --version` to print the product version. To set it,
 export `CONCORD_VERSION` as `X.Y.Z` before building. Local builds default to the Cargo package version.
 
 On Windows the build compiles BoringSSL from source and also needs:
@@ -19,15 +19,15 @@ On Windows the build compiles BoringSSL from source and also needs:
 - NASM on x86_64;
 - `clang-cl` and Ninja on ARM64.
 
-Android's `libconcord.so` is built by the embedding application with the Android NDK.
+Android's `libblackmetar.so` is built by the embedding application with the Android NDK.
 
 ## Running
 
 ```sh
-concord run -c config.yaml
+blackmetar run -c config.yaml
 ```
 
-Concord loads the profile, opens the listeners it declares (`mixed-port`, `port`, `socks-port`, `redir-port`,
+BlackMetaR loads the profile, opens the listeners it declares (`mixed-port`, `port`, `socks-port`, `redir-port`,
 `tproxy-port`, `tun`, `listeners`, `tunnels`, `ss-config`, `vmess-config`) and logs to standard error at the profile's
 `log-level`. Ctrl-C or SIGTERM stops it. `-f` is accepted for `-c`, as mihomo spells it. [config.yaml](config.yaml)
 explains every key a profile can hold.
@@ -68,7 +68,7 @@ rules:
 when the file changes); a path that leaves it or goes through a
 symbolic link is refused, as provider paths are. Compatible `ECH KEYS` PEM keypairs for `ech-key` can be generated
 with `mihomo generate ech-keypair <public_name>`. For automatic ECH retry (`retry_configs`) to work on clients that
-consume `retry_configs` (such as Concord and sing-box; mihomo does not consume `retry_configs`) when holding a stale
+consume `retry_configs` (such as BlackMetaR and sing-box; mihomo does not consume `retry_configs`) when holding a stale
 ECH config, the listener's `certificate` must also cover that `public_name` (for example as a Subject Alternative
 Name), because the client verifies the outer handshake certificate against `public_name` before accepting the
 server's `retry_configs`. Rules see each connection's listener as `IN-NAME` and its user as
@@ -83,7 +83,7 @@ as below. Ports below 1024 need the privilege the platform asks for, `CAP_NET_BI
 ### Checking A Profile
 
 ```sh
-concord -t -c config.yaml
+blackmetar -t -c config.yaml
 ```
 
 Loads the profile without running it and prints what applying it would report as JSON,
@@ -162,8 +162,8 @@ clear the selection or the member is ejected. The dashboard shows the pin as `fi
 Learned times are saved in `smart.cache` in the home directory. It holds no names in plain text, but whoever has the
 file can test a guessed site name against it. The file holds at most 1 MiB: networks are kept from the one used last
 on, and one that no longer fits is left out while a smaller, older one can stay. A damaged file or one of another
-version is dropped. One that cannot be read when Concord starts is left as it is, and nothing is saved in that run. To
-forget everything, stop Concord and delete the file.
+version is dropped. One that cannot be read when BlackMetaR starts is left as it is, and nothing is saved in that run. To
+forget everything, stop BlackMetaR and delete the file.
 
 A pin or a retry can send a connection through a member other than the site's own; its time then counts for that
 member. A site first visited while a member is pinned is not remembered. When the user-space TUN stack takes over a
@@ -177,7 +177,7 @@ each one. See [compatibility](compatibility.md) for unsupported model and data c
 
 The home directory (`-d`, default `~/.config/concord`) holds:
 
-- `config.yaml`, the working copy of the profile, which Concord replaces with the `-c` file on every start and
+- `config.yaml`, the working copy of the profile, which BlackMetaR replaces with the `-c` file on every start and
   reload. Edit the `-c` file, not this copy;
 - provider caches;
 - `smart.cache`, what the [smart groups](#smart-groups) learned;
@@ -195,7 +195,7 @@ The profile's `external-controller` and `secret` serve the Clash REST API, so da
 and yacd connect as they do to other Clash cores. The controller moves with each profile the core loads, except one a
 dashboard asks it to reload, which leaves the controller where it is, as mihomo does. [compatibility.md](compatibility.md) lists the endpoints that differ.
 
-`concord run` can serve the dashboard itself. Unpack a dashboard's static build into a directory inside the home
+`blackmetar run` can serve the dashboard itself. Unpack a dashboard's static build into a directory inside the home
 directory and point `external-ui` at it:
 
 ```yaml
@@ -211,13 +211,18 @@ directory cannot pass through a symlink.
 
 ## Embedding
 
-An application can run Concord as a child process on desktop or load `libconcord.so` on Android, and drive it through
-the JSON-RPC 2.0 API described in [`schema/api.json`](../schema/api.json): configuration, connections, traffic, logs
-and DNS queries, with cancellation and live streams.
+An application can run BlackMetaR as a child process on desktop or embed the library built for its platform:
+`libblackmetar.so` (Android), `libblackmetar_ohos.so` (HarmonyOS, packaged under its SONAME `libblackmetar.so`),
+or `libblackmetar_ios.a` (iOS). `cargo xtask dist` records the actual filename in `dist.json` as `core.file`.
+Existing hosts must update any hard-coded executable, library load name, or linker path. The `concord_*` C symbols,
+RPC identity (`concord`), and default config directory (`~/.config/concord`) are unchanged.
+
+The JSON-RPC 2.0 API described in [`schema/api.json`](../schema/api.json) covers configuration, connections, traffic,
+logs and DNS queries, with cancellation and live streams.
 
 ## MITM Resource Limits
 
-When `mitm.enable` is true, Concord uses the defaults below on every platform but iOS (see MITM In An iOS Packet
+When `mitm.enable` is true, BlackMetaR uses the defaults below on every platform but iOS (see MITM In An iOS Packet
 Tunnel). Any field set to a positive value under `mitm.limits` overrides the default; zero or less keeps it.
 
 | Setting | Default | Notes |
@@ -234,7 +239,7 @@ Tunnel). Any field set to a positive value under `mitm.limits` overrides the def
 A script or body rewrite that a limit, memory pressure, its place in the queue or its time leaves undone passes the
 message on as it came, as does a body that does not decode as its `Content-Encoding` says. The log names the script or the module of the rewrite and why, once a minute at most for each,
 with how many more there were; the exchange lists it in a capture as `skipped`. A body over `max-body-size`, or in an
-encoding Concord does not decode, is only an `info` line and not in the capture, except on iOS.
+encoding BlackMetaR does not decode, is only an `info` line and not in the capture, except on iOS.
 
 Fixed MITM script and UI product limits across both platforms:
 
@@ -256,7 +261,7 @@ Body buffering and jq:
 
 Fixed MITM certificate and connection limits:
 
-- Forged leaf certificates are valid for `45` days from issue, or until the CA expires if that is sooner, backdated `1 h` so a client whose clock runs up to an hour slow still accepts them, and are reissued once `15` days old or when the device clock is set back before their issue. That is short enough for apps built on Chromium or Cronet, YouTube among them, which hold a CA in Android's system store to the lifetime limit of public certificates. A generated CA is valid for `10` years. A client that connects again may resume its TLS session with MITM, which keeps up to `256` such sessions for each CA; a replaced CA or a reissued certificate takes a full handshake, and whether the connection is decrypted is decided anew each time. Applying a profile (a module update that changes content included), turning MITM off and replacing the CA drop those sessions; stopping and starting the proxy, or a change of `mitmTrustedCa` alone, keeps them. A client that has stopped trusting the CA may go on resuming until then: apply the profile again or restart the Concord process to have it check a certificate, or turn MITM off to stop decrypting.
+- Forged leaf certificates are valid for `45` days from issue, or until the CA expires if that is sooner, backdated `1 h` so a client whose clock runs up to an hour slow still accepts them, and are reissued once `15` days old or when the device clock is set back before their issue. That is short enough for apps built on Chromium or Cronet, YouTube among them, which hold a CA in Android's system store to the lifetime limit of public certificates. A generated CA is valid for `10` years. A client that connects again may resume its TLS session with MITM, which keeps up to `256` such sessions for each CA; a replaced CA or a reissued certificate takes a full handshake, and whether the connection is decrypted is decided anew each time. Applying a profile (a module update that changes content included), turning MITM off and replacing the CA drop those sessions; stopping and starting the proxy, or a change of `mitmTrustedCa` alone, keeps them. A client that has stopped trusting the CA may go on resuming until then: apply the profile again or restart the BlackMetaR process to have it check a certificate, or turn MITM off to stop decrypting.
 - A connection MITM covers is relayed as is, undecrypted, when its first byte takes over `5 s` to arrive, or the rest of its TLS ClientHello (or the start of its HTTP request) another `10 s`.
 - A connection to port `443` is matched against `hostname` by the name it is made to and, when that is not listed, by the server name in its TLS ClientHello, which is not always the same: an app may connect to the alias (CNAME) its host resolves to. One listed by its server name is decrypted as that server: its certificate is checked against the server name, rules match the server name, and the connection still goes to the name it was made to. A connection made to a name that an entry with `-` leaves out is not decrypted whatever server name its client sends, unless `hosts` has already put another name in its place, or sniffing with `override-destination` the server name; one that sends a server name left out is not either. A connection made to an address goes by its server name, and by the address when it sends none: an entry that leaves out an address does not keep a client that sends a listed server name from being decrypted. A client that sends nothing within `300 ms` is relayed without its server name, so a protocol whose server speaks first on port `443` starts that much later. QUIC to port `443` is blocked by the same two names, unless `auto-quic-block` is off; one whose ClientHello is not whole within `300 ms` goes on.
 - Connecting to the upstream and completing its TLS handshake is given `15 s`. A server that cannot be reached is dialed up to `4` times in that time, at once and then after `1 s` and `2 s`, each time routed and resolved again; if none succeeds the client's connection is closed, so that the app connects again and is decrypted, and it is listed as failed if the rules had chosen where it goes. A server that is reached but does not finish its TLS handshake, the first time within `5 s`, is tried once more, and then the connection is relayed as is. So is one whose certificate or TLS is not accepted, at once. The dials stop when the client leaves, unless it had sent more after its ClientHello.

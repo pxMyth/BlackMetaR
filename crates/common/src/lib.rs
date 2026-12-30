@@ -91,7 +91,7 @@ pub const CORE_NAME: &str = "concord";
 /// embedding app sets `CONCORD_PRODUCT_NAME` when it builds Concord.
 pub const PRODUCT_NAME: &str = match option_env!("CONCORD_PRODUCT_NAME") {
     Some(name) => name,
-    None => "Concord",
+    None => "BlackMetaR",
 };
 
 pub use addr::{Address, Host, IpVersion, Network, ip4p_target};

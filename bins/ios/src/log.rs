@@ -25,7 +25,7 @@ fn write(level: Level, message: &str) {
         return;
     };
     // SAFETY: the format and its one string argument are NUL-terminated and outlive the call.
-    unsafe { libc::syslog(priority, c"concord: %s".as_ptr(), text.as_ptr()) }
+    unsafe { libc::syslog(priority, c"BlackMetaR: %s".as_ptr(), text.as_ptr()) }
 }
 
 #[cfg(not(target_os = "ios"))]

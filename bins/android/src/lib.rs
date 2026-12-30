@@ -1,4 +1,4 @@
-//! `libconcord.so`: the Rust core as an Android library. Its C ABI is `concord_start`, which
+//! `libblackmetar.so`: the Rust core as an Android library. Its C ABI is `concord_start`, which
 //! builds the core, `concord_set_platform_host` for the `VpnService` callbacks, and the session
 //! functions of `concord-ffi`. A host binds them to its own runtime; the JNI glue is the host's.
 //! Everything here is tested on the host.

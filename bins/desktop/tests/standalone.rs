@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use concord_test_support::port_to_bind_later;
 
-const BINARY: &str = env!("CARGO_BIN_EXE_concord");
+const BINARY: &str = env!("CARGO_BIN_EXE_blackmetar");
 const BODY: &str = "hello from the origin";
 
 fn serve_once(listener: TcpListener) -> std::thread::JoinHandle<()> {

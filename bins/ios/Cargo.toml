@@ -9,6 +9,7 @@ description = "Concord as an iOS static library with a C ABI"
 repository.workspace = true
 
 [lib]
+name = "blackmetar_ios"
 crate-type = ["staticlib"]
 doctest = false
 

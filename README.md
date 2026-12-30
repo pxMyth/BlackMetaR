@@ -1,16 +1,14 @@
-# Concord
+# BlackMetaR
 
-Concord is a proxy core written in Rust. It reads Clash profiles, routes connections by rules through proxy groups to
-an outbound protocol, and runs either on its own or inside an application over a control API. Across its published
-benchmarks against the Go cores mihomo and `sing-box`, it averages 16% more throughput, 31% less CPU for the same work
-and 56% less memory; the worst single result among those three is 19.6% more CPU per GB than `sing-box`, on SOCKS5
-UDP over TUN in a Windows virtual machine (see [Performance](#performance)). It also includes capabilities mihomo does
-not ship, notably HTTPS interception (MITM) with Surge, Loon, Quantumult X and Stash modules, and a NaiveProxy outbound.
+BlackMetaR is a Rust proxy core derived from [Concord](https://github.com/concord-net/concord). It reads Clash
+profiles, routes connections by rules through proxy groups to an outbound protocol, and runs either on its own or
+inside an application over a control API. The [upstream benchmarks](#performance) compare Concord with mihomo and
+`sing-box`; they are not new measurements of BlackMetaR.
 
 ## Highlights
 
 - **Your existing Clash profiles, with stricter handling.** Clash rules, proxy groups (including `smart`), providers
-  and DNS. A node Concord cannot build or does not support is set aside with a structured warning (`concord -t`)
+  and DNS. A node BlackMetaR cannot build or does not support is set aside with a structured warning (`blackmetar -t`)
   instead of failing the whole profile.
 - **HTTPS interception (MITM) and module compatibility** *(not in mihomo)*. Optional MITM for listed hosts, with
   header, URL and body rewrites (`jq` filters, Map Local and request-body mocks), QuickJS scripts (`http-request`,
@@ -18,7 +16,7 @@ not ship, notably HTTPS interception (MITM) with Surge, Loon, Quantumult X and S
   of Surge `.sgmodule`, Loon plugins, Quantumult X snippets and Stash `.stoverride`.
 - **Broad protocol coverage and server inbounds.** Outbounds: Shadowsocks, ShadowsocksR, VMess, VLESS with REALITY,
   Trojan, AnyTLS, Snell (up to v6), Hysteria, Hysteria2, TUIC, ShadowQUIC, mieru, WireGuard (with AmneziaWG options),
-  OpenVPN, MASQUE, Tailscale, EasyTier, NaiveProxy *(not in mihomo)*, TrustTunnel, Gost relay, SSH, SOCKS5 and HTTP; over
+  OpenVPN, MASQUE, Tailscale, EasyTier, NaiveProxy, TrustTunnel, Gost relay, SSH, SOCKS5 and HTTP; over
   WebSocket, gRPC, HTTP/2, HTTPUpgrade, xhttp, ShadowTLS, JLS, gost-plugin and sing-mux; with ECH and browser TLS fingerprints. The same
   executable also runs protocol server inbounds (`listeners` for Shadowsocks, VMess, VLESS with Vision, Trojan, AnyTLS,
   TUIC, Hysteria2 with masquerade, TrustTunnel, MASQUE CONNECT-IP, ShadowTLS v1–v3, sing-mux and Mux.Cool).
@@ -43,8 +41,8 @@ not ship, notably HTTPS interception (MITM) with Surge, Loon, Quantumult X and S
 | Android (Snapdragon 888), proxied | SFA (`sing-box`) | — | -43% | -45% | none behind |
 | Android emulator | SFA (`sing-box`) | +10% | -15% | -42% | -3.7% upload throughput, MTU 9000 (tie) |
 
-Geometric mean of Concord-to-other ratios over the row's published results, ties and deficits included (the opening
-figures take all rows together, and a memory range counts as its smaller saving); throughput and CPU cover bytes,
+Geometric mean of Concord-to-other ratios over the row's published results, ties and deficits included (a memory
+range counts as its smaller saving); throughput and CPU cover bytes,
 transactions and new connections, CPU is the measured core's own, not the proxy server's, and latency, fairness and the
 phone's link-bound rates are left out. Figures, method and
 [what is not covered yet](docs/performance.md#not-covered-yet): [docs/performance.md](docs/performance.md).
@@ -53,19 +51,19 @@ phone's link-bound rates are left out. Figures, method and
 
 | Platform | Architectures | Form |
 |---|---|---|
-| macOS | arm64, x86_64 | Executable `concord` |
-| Linux | arm64, x86_64 | Executable `concord` |
-| Windows | arm64, x86_64 | Executable `concord.exe` |
-| Android | arm64, armv7, x86_64 | Library `libconcord.so` |
+| macOS | arm64, x86_64 | Executable `blackmetar` |
+| Linux | arm64, x86_64 | Executable `blackmetar` |
+| Windows | arm64, x86_64 | Executable `blackmetar.exe` |
+| Android | arm64, armv7, x86_64 | Library `libblackmetar.so` |
 
 ## Download And Verify
 
-From [Releases](https://github.com/concord-net/concord/releases), download `SHA256SUMS` and the build for your system
+From [Releases](https://github.com/pxMyth/BlackMataR/releases), download `SHA256SUMS` and the build for your system
 and CPU (x86_64 or aarch64). Each build comes as the executable on its own, and as an archive that adds the license
 notices. Choose `linux-gnu` for glibc or `linux-musl` for musl. macOS builds require macOS 13 or later. The binaries
 are unsigned and macOS builds are not notarized. A rebuild number in the release tag uses a dot in the file names: for
-`v0.1.0+1`, the Linux x86_64 executable is `concord-v0.1.0.1-x86_64-unknown-linux-gnu` and its archive
-`concord-v0.1.0.1-x86_64-unknown-linux-gnu.tar.gz`. The Windows executable ends in `.exe` and its archive in `.zip`.
+`v0.1.0+1`, the Linux x86_64 executable is `blackmetar-v0.1.0.1-x86_64-unknown-linux-gnu` and its archive
+`blackmetar-v0.1.0.1-x86_64-unknown-linux-gnu.tar.gz`. The Windows executable ends in `.exe` and its archive in `.zip`.
 [CHANGELOG.md](CHANGELOG.md) lists what each release changes.
 
 On Linux or macOS, run `shasum -a 256 <file>` and compare the digest with the line for that filename in `SHA256SUMS`.
@@ -78,10 +76,10 @@ runs; remove the quarantine before that with `xattr -d com.apple.quarantine <fil
 ## Build And Run
 
 ```sh
-git clone https://github.com/concord-net/concord
-cd concord
+git clone https://github.com/pxMyth/BlackMataR.git BlackMetaR
+cd BlackMetaR
 cargo build --release -p concord-desktop
-target/release/concord run -c config.yaml
+target/release/blackmetar run -c config.yaml
 ```
 
 | Option | Meaning |
@@ -90,18 +88,18 @@ target/release/concord run -c config.yaml
 | `-d`, `--directory <dir>` | The home directory (default: `~/.config/concord`) |
 | `-h`, `--help` | Print the options |
 
-To validate a profile without running it and print JSON warnings, run `concord -t -c <file>` (add `--android` to check
+To validate a profile without running it and print JSON warnings, run `blackmetar -t -c <file>` (add `--android` to check
 it as the Android build loads it).
 
 [docs/usage.md](docs/usage.md) covers building on Windows, running as a server, the home directory, geodata, reloading
 and dashboards. [docs/config.yaml](docs/config.yaml) explains every key a profile can hold.
 
-Applications can also embed Concord, as a child process on desktop or as `libconcord.so` on Android, and drive it
-through the JSON-RPC API. [FlClash](https://github.com/chen08209/FlClash) is built this way.
+Applications can embed BlackMetaR as a child process on desktop or as a library on Android, HarmonyOS, and iOS.
+See [Embedding](docs/usage.md#embedding) for the library names and what existing hosts need to update.
 
 ## Compatibility
 
-[docs/compatibility.md](docs/compatibility.md) lists where Concord differs from mihomo.
+[docs/compatibility.md](docs/compatibility.md) lists where BlackMetaR differs from mihomo.
 
 ## License
 

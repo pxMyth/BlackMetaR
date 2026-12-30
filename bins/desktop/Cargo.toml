@@ -9,7 +9,7 @@ description = "Concord's desktop executable, driven by a host over a local socke
 repository.workspace = true
 
 [[bin]]
-name = "concord"
+name = "blackmetar"
 path = "src/main.rs"
 doc = false
 

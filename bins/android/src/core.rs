@@ -7,7 +7,7 @@ use crate::platform::{AndroidPlatform, PlatformHost};
 
 const CAPABILITIES: &[&str] = &["tun.inherited", "host.protect", "host.resolveUid"];
 
-/// Everything one `libconcord.so` holds: the embedded core, and the platform through which it
+/// Everything one `libblackmetar.so` holds: the embedded core, and the platform through which it
 /// asks the `VpnService`.
 pub struct Core<C: PlatformHost> {
     embedded: concord_embed::Core,

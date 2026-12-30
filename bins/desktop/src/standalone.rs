@@ -1,4 +1,4 @@
-//! `concord run`: the core on its own, driven through the same calls an embedding app makes
+//! `blackmetar run`: the core on its own, driven through the same calls an embedding app makes
 //! over the control connection (`config.validate`, `core.init`, `config.apply`, `engine.start`).
 
 use std::path::{Path, PathBuf};
@@ -13,7 +13,7 @@ use futures_util::StreamExt;
 use tokio_util::sync::CancellationToken;
 
 pub const USAGE: &str = "\
-Usage: concord run [-c <file>] [-d <directory>] [options]
+Usage: blackmetar run [-c <file>] [-d <directory>] [options]
 
   -c, -f, --config <file>             The Clash profile to run [default: <directory>/config.yaml]
   -d, --directory <directory>         Home of the working config, geo data and provider caches

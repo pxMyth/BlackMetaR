@@ -37,7 +37,7 @@ The exact edges are in `xtask/src/layers.rs`. From the bottom up:
 | Root | `engine` | Composition, lifecycle, apply, background tasks, state that outlives a config |
 | Control | `proto`, `api`, `controller`, `message`, `rpc`, `ipc`, `ffi` | Wire types and registry; one typed function per method; the Clash REST and WebSocket API for dashboards; JSON-RPC sessions; the core's methods over them; socket framing and handshake; the C ABI |
 | Embedding | `embed` | Runtime, engine and control assembled for a host's process, and the once-per-process start the in-process binaries share |
-| Binaries | `bins/desktop`, `bins/android`, `bins/ios`, `bins/ohos` | The `concord` executable, the C ABI `cdylib`s shipped as `libconcord.so` and the C ABI `staticlib` `libconcord_ios.a` |
+| Binaries | `bins/desktop`, `bins/android`, `bins/ios`, `bins/ohos` | The `blackmetar` executable, the C ABI `cdylib`s shipped as `libblackmetar.so` and the C ABI `staticlib` `libblackmetar_ios.a` |
 
 `proto` is data alone and depends on no other crate here, so a layer below Control may use it: `config` turns a listing
 into its wire form with it, for the core and for a host that lists a config itself.

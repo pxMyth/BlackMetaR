@@ -131,7 +131,7 @@ jobs:
             apt-get update -qq
             apt-get install -qq -y qemu-user-static > /dev/null
             printf "rules:\n  - MATCH,DIRECT\n" > /tmp/config.yaml
-            qemu-x86_64-static -cpu Westmere /dist/concord -t -c /tmp/config.yaml
+            qemu-x86_64-static -cpu Westmere /dist/blackmetar -t -c /tmp/config.yaml
           '
 
       - name: Package
@@ -144,7 +144,7 @@ jobs:
           diff <(printf '%s\n' "${members[@]}" | LC_ALL=C sort) <(find dist -mindepth 1 -maxdepth 1 | sed 's|^dist/||' | LC_ALL=C sort)
           mkdir archives
           cd dist
-          asset="../archives/concord-v$ASSET_VERSION-$TARGET"
+          asset="../archives/blackmetar-v$ASSET_VERSION-$TARGET"
           if [[ "$RUNNER_OS" == Windows ]]; then
             python -m zipfile -c "$asset.zip" "${members[@]}"
             cp "$core" "$asset.exe"
@@ -169,7 +169,7 @@ jobs:
           merge-multiple: true
       - name: Generate checksums
         run: |
-          tars=(concord-*.tar.gz) zips=(concord-*.zip) all=(concord-*)
+          tars=(blackmetar-*.tar.gz) zips=(blackmetar-*.zip) all=(blackmetar-*)
           set -- "${tars[@]}" "${tars[@]%.tar.gz}" "${zips[@]}" "${zips[@]/%.zip/.exe}"
           test "$#" -eq 16
           test "${#all[@]}" -eq 16

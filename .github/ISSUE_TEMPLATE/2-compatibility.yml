@@ -51,7 +51,7 @@ body:
     id: warnings
     attributes:
       label: Load output
-      description: The output of `concord -t` on this profile if your build has it, otherwise the warnings logged when the profile loads.
+      description: The output of `blackmetar -t` on this profile if your build has it, otherwise the warnings logged when the profile loads.
       render: text
     validations:
       required: true

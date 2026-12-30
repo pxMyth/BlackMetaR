@@ -5,11 +5,11 @@ Run everything from the workspace root. `cargo xtask` is an alias for `cargo run
 ## Build
 
 ```sh
-cargo build --release -p concord-desktop   # target/release/concord
+cargo build --release -p concord-desktop   # target/release/blackmetar
 ```
 
 Release uses fat LTO over BoringSSL and aws-lc and takes minutes; build it only when the release binary is what you
-need (size, speed, a bench). A host takes a release build, Android's `libconcord.so` included, from
+need (size, speed, a bench). A host takes a release build, Android's `libblackmetar.so` included, from
 `cargo xtask dist` (below); the variables it sets are in `embedding.md`.
 
 ### Release Builds For A Host
@@ -18,8 +18,8 @@ need (size, speed, a bench). A host takes a release build, Android's `libconcord
 cargo run --locked --target <host triple> -p xtask -- dist --target <triple> --out <dir>
 ```
 
-builds the core for `<triple>` in the release profile (the desktop executable, Android's `libconcord.so`, HarmonyOS's
-`libconcord_ohos.so` or iOS's `libconcord_ios.a`; a target of no host is refused) and puts it in `<dir>` with
+builds the core for `<triple>` in the release profile (the desktop executable, Android's `libblackmetar.so`, HarmonyOS's
+`libblackmetar_ohos.so` or iOS's `libblackmetar_ios.a`; a target of no host is refused) and puts it in `<dir>` with
 `dist.json`: the target, the core's version, its file's name and SHA-256, and the files and directories to watch: what
 the build read, plus the cargo configuration from the workspace up and in `$CARGO_HOME` and the manifest of every local
 package, with a file outside the workspace (a path dependency kept elsewhere) listed by its absolute name; a directory

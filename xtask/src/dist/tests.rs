@@ -12,12 +12,12 @@ fn options(out: &Path) -> Options {
 }
 
 fn built(dir: &Path) -> Built {
-    fs::write(dir.join("concord"), "core").unwrap();
+    fs::write(dir.join("blackmetar"), "core").unwrap();
     let mut inputs = inputs::Inputs::default();
     inputs.files.insert(dir.join("main.rs"));
     inputs.directories.insert(dir.to_path_buf());
     Built {
-        core: dir.join("concord"),
+        core: dir.join("blackmetar"),
         version: "0.1.0".to_string(),
         inputs,
     }
@@ -48,21 +48,21 @@ fn the_manifest_describes_what_was_put_beside_it() {
     assert_eq!(found["version"], "0.1.0");
     assert_eq!(
         found["core"],
-        json!({ "file": "concord", "sha256": hash("core") })
+        json!({ "file": "blackmetar", "sha256": hash("core") })
     );
     assert_eq!(
         found["inputs"]["directories"],
         json!([temp.path().to_str().unwrap()])
     );
-    assert_eq!(fs::read_to_string(out.join("concord")).unwrap(), "core");
+    assert_eq!(fs::read_to_string(out.join("blackmetar")).unwrap(), "core");
     assert!(!out.join(".staging").exists());
 
-    let first = fs::metadata(out.join("concord"))
+    let first = fs::metadata(out.join("blackmetar"))
         .unwrap()
         .modified()
         .unwrap();
     run().unwrap();
-    let second = fs::metadata(out.join("concord"))
+    let second = fs::metadata(out.join("blackmetar"))
         .unwrap()
         .modified()
         .unwrap();
@@ -84,30 +84,30 @@ fn a_published_file_is_kept_only_if_it_is_the_staged_one() {
     };
     set(&made.core, 0o755);
     publish(&options, &made).unwrap();
-    assert_eq!(mode(&out.join("concord")), 0o755);
+    assert_eq!(mode(&out.join("blackmetar")), 0o755);
 
     // The same bytes that an archive gave back without the execute bit.
-    set(&out.join("concord"), 0o644);
+    set(&out.join("blackmetar"), 0o644);
     publish(&options, &made).unwrap();
-    assert_eq!(mode(&out.join("concord")), 0o755);
+    assert_eq!(mode(&out.join("blackmetar")), 0o755);
 
     // The same bytes behind a link.
-    fs::remove_file(out.join("concord")).unwrap();
-    std::os::unix::fs::symlink(&made.core, out.join("concord")).unwrap();
+    fs::remove_file(out.join("blackmetar")).unwrap();
+    std::os::unix::fs::symlink(&made.core, out.join("blackmetar")).unwrap();
     publish(&options, &made).unwrap();
-    let found = fs::symlink_metadata(out.join("concord")).unwrap();
+    let found = fs::symlink_metadata(out.join("blackmetar")).unwrap();
     assert!(
         found.file_type().is_file(),
         "a link is replaced by the file"
     );
 
     // What is right is left alone, with its modification time.
-    let before = fs::metadata(out.join("concord"))
+    let before = fs::metadata(out.join("blackmetar"))
         .unwrap()
         .modified()
         .unwrap();
     publish(&options, &made).unwrap();
-    let after = fs::metadata(out.join("concord"))
+    let after = fs::metadata(out.join("blackmetar"))
         .unwrap()
         .modified()
         .unwrap();
@@ -125,7 +125,7 @@ fn a_link_to_the_staged_bytes_is_not_a_published_file() {
     fs::create_dir_all(&out).unwrap();
     let options = options(&out);
     let made = built(temp.path());
-    match std::os::windows::fs::symlink_file(&made.core, out.join("concord")) {
+    match std::os::windows::fs::symlink_file(&made.core, out.join("blackmetar")) {
         Ok(()) => {}
         Err(err) if err.raw_os_error() == Some(ERROR_PRIVILEGE_NOT_HELD) => {
             eprintln!(
@@ -137,7 +137,7 @@ fn a_link_to_the_staged_bytes_is_not_a_published_file() {
         Err(err) => panic!("symlink_file failed unexpectedly: {err}"),
     }
     publish(&options, &made).unwrap();
-    let found = fs::symlink_metadata(out.join("concord")).unwrap();
+    let found = fs::symlink_metadata(out.join("blackmetar")).unwrap();
     assert!(
         found.file_type().is_file(),
         "a link is replaced by the file"
@@ -165,8 +165,8 @@ fn the_core_and_version_are_taken_from_cargo_messages() {
         "reason": "compiler-artifact",
         "package_id": "path+file:///w/bins/android#concord-android@0.2.0",
         "manifest_path": "/w/bins/android/Cargo.toml",
-        "target": { "name": "concord" },
-        "filenames": ["/t/release/libconcord.rlib", "/t/release/libconcord.so"],
+        "target": { "name": "blackmetar" },
+        "filenames": ["/t/release/libblackmetar.rlib", "/t/release/libblackmetar.so"],
         "executable": null,
     })
     .to_string();
@@ -179,7 +179,7 @@ fn the_core_and_version_are_taken_from_cargo_messages() {
     let manifest = Path::new("/w/bins/android/Cargo.toml");
     assert!(artifacts(&core, manifest).is_err());
     let found = artifacts(&[common, core].join("\n"), manifest).unwrap();
-    assert_eq!(found.core, Path::new("/t/release/libconcord.so"));
+    assert_eq!(found.core, Path::new("/t/release/libblackmetar.so"));
     assert_eq!(found.version, "1.2.3");
     assert!(artifacts("", manifest).is_err());
 }

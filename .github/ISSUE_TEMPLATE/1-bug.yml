@@ -20,7 +20,7 @@ body:
     attributes:
       label: How Concord runs
       options:
-        - Standalone CLI (concord run)
+        - Standalone CLI (blackmetar run)
         - Embedded in a host application
         - C ABI (libconcord)
     validations:
@@ -113,7 +113,7 @@ body:
           required: true
         - label: I removed servers, passwords, UUIDs, keys and subscription URLs from the configuration and log.
           required: true
-        - label: I reproduced this with the standalone `concord run`, so it is not a problem of a host application.
+        - label: I reproduced this with the standalone `blackmetar run`, so it is not a problem of a host application.
           required: true
         - label: I searched the existing issues, open and closed.
           required: true

@@ -15,7 +15,7 @@ use tokio::net::TcpListener;
 
 use concord_ipc::{Token, respond};
 
-const BINARY: &str = env!("CARGO_BIN_EXE_concord");
+const BINARY: &str = env!("CARGO_BIN_EXE_blackmetar");
 const TOKEN: &str = "00112233445566778899aabbccddeeff";
 const OTHER: &str = "ffeeddccbbaa99887766554433221100";
 
@@ -25,7 +25,7 @@ fn product_version_matches_the_build() {
     assert!(output.status.success());
     let version = option_env!("CONCORD_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
     assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), version);
-    println!("concord --version {version}");
+    println!("blackmetar --version {version}");
 }
 
 fn token(text: &str) -> Token {

@@ -240,7 +240,7 @@ planned before it starts, not more rounds on the same run.
   the policy, before comparing two cores on a phone.
 - `core_ctl` can isolate big cores, and binding only to isolated cores fails with `EINVAL`; pick cores that stay
   online (on a Snapdragon 888, `--cpus core=4-5,server=6-7,origin=0,client=1-3`).
-- `libconcord.so` is a `cdylib`, so SIGPIPE is not ignored by a Rust runtime; `concord_start` ignores it, and splice is
+- `libblackmetar.so` is a `cdylib`, so SIGPIPE is not ignored by a Rust runtime; `concord_start` ignores it, and splice is
   refused while SIGPIPE would still be fatal.
 - The VPN path needs root, `--load-uid` of an app allowed background network, and an origin off the device's subnet;
   see `benchmarking.md`.

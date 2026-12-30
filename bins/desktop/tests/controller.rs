@@ -1,4 +1,4 @@
-//! Puts the same profile in front of `concord run` and mihomo and compares the
+//! Puts the same profile in front of `blackmetar run` and mihomo and compares the
 //! JSON shape each controller answers with:
 //! `CONCORD_MIHOMO=<path to the mihomo binary> cargo test -p concord-desktop --test controller -- --ignored`.
 
@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use concord_test_support::port_to_bind_later;
 use serde_json::Value;
 
-const BINARY: &str = env!("CARGO_BIN_EXE_concord");
+const BINARY: &str = env!("CARGO_BIN_EXE_blackmetar");
 const SECRET: &str = "shape";
 
 fn profile(controller: u16) -> String {

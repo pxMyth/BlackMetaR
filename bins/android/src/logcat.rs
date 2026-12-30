@@ -15,7 +15,7 @@ pub fn error(message: &str) {
 fn write(priority: c_int, message: &str) {
     use std::ffi::{CStr, CString, c_char};
 
-    const TAG: &CStr = c"concord";
+    const TAG: &CStr = c"BlackMetaR";
 
     #[link(name = "log")]
     unsafe extern "C" {

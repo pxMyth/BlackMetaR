@@ -47,7 +47,7 @@ in `.agents/`.
 - When Concord behaves differently from mihomo (what a key means or defaults to, wire format, padding, framing, edge
   cases), align it to mihomo unless the deviation is a clear improvement with no compatibility risk. Structure and the
   values Concord picks for itself follow sing-box first (Structure And Tuning in `rules.md`).
-- Whether a profile key takes effect is what `concord -t` reports and what `crates/config/tests/tiers.rs` proves for
+- Whether a profile key takes effect is what `blackmetar -t` reports and what `crates/config/tests/tiers.rs` proves for
   its tier, never what a search for the field name suggests. A key joins the inert tier in `keys.rs` only when mihomo's
   results ignore it too or the host owns it, with that reason beside its list and an entry in `docs/compatibility.md`.
 - Keep the layering: `cargo xtask check-layers` holds each crate to its exact dependencies and release `opt-level`.

@@ -116,7 +116,7 @@ struct RunArgs {
     #[arg(long, value_enum, default_value = "quick")]
     tier: Tier,
     #[arg(
-        help = "`NAME=concord:PATH`, `NAME=mihomo:PATH`, `NAME=singbox:PATH` (sits out the cases `list` marks `no sing-box client`), `NAME=ssrust:PATH` (sslocal), or `NAME=rev:GITREV`, repeatable. The first is the subject; the others are what it is compared with. Defaults to `concord=concord:target/release/concord`, with --sing-box `sing-box=singbox:<that binary>` and with --mihomo `go=mihomo:<that binary>`."
+        help = "`NAME=concord:PATH`, `NAME=mihomo:PATH`, `NAME=singbox:PATH` (sits out the cases `list` marks `no sing-box client`), `NAME=ssrust:PATH` (sslocal), or `NAME=rev:GITREV`, repeatable. The first is the subject; the others are what it is compared with. Defaults to `concord=concord:target/release/blackmetar`, with --sing-box `sing-box=singbox:<that binary>` and with --mihomo `go=mihomo:<that binary>`."
     )]
     #[arg(long = "core")]
     cores: Vec<String>,
@@ -809,7 +809,7 @@ mod tests {
 
     #[test]
     fn a_go_core_that_is_given_runs_however_it_is_written() {
-        let concord = "concord=concord:target/release/concord";
+        let concord = "concord=concord:target/release/blackmetar";
         let both = [concord, "sing-box=singbox:S", "go=mihomo:M"];
         assert_eq!(specs(&["--sing-box", "S", "--mihomo", "M"]), both);
         assert_eq!(specs(&["--sing-box=S", "--mihomo=M"]), both);

@@ -57,11 +57,11 @@ Download the standalone executable or the archive with its license notices.
 Binaries are unsigned and macOS builds are not notarized.
 
 Compare `shasum -a 256 <file>` or PowerShell `Get-FileHash <file> -Algorithm SHA256`
-with `SHA256SUMS` before use. On Linux, rename the standalone executable to `concord` and run:
+with `SHA256SUMS` before use. On Linux, rename the standalone executable to `blackmetar` and run:
 
 ```sh
-chmod +x concord
-./concord run -c config.yaml
+chmod +x blackmetar
+./blackmetar run -c config.yaml
 ```
 """
 
@@ -69,7 +69,7 @@ root = Path("release-assets")
 names = set()
 for cpu in ("x86_64", "aarch64"):
     for system in ("unknown-linux-gnu", "unknown-linux-musl", "apple-darwin", "pc-windows-msvc"):
-        stem = f"concord-v{asset_version}-{cpu}-{system}"
+        stem = f"blackmetar-v{asset_version}-{cpu}-{system}"
         suffixes = (".zip", ".exe") if "windows" in system else (".tar.gz", "")
         names.update(stem + suffix for suffix in suffixes)
 require({p.name for p in root.iterdir()} == names | {"SHA256SUMS"}, "Unexpected release files")

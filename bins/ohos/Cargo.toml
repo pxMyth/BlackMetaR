@@ -9,9 +9,8 @@ description = "Concord as a HarmonyOS library with a C ABI"
 repository.workspace = true
 
 [lib]
-# `concord-android` already puts a `libconcord` in the workspace's output directory. The
-# HarmonyOS build carries the soname `libconcord.so`, and a host packages it under that name.
-name = "concord_ohos"
+# Keep host builds distinct from Android's `libblackmetar`; the HarmonyOS host uses the SONAME.
+name = "blackmetar_ohos"
 crate-type = ["cdylib"]
 doctest = false
 

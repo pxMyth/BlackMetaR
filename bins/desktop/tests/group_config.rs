@@ -25,7 +25,7 @@ fn config_check_validates_group_health_options() {
             format!("proxy-groups: [{{name: g, type: url-test, proxies: [DIRECT], {options}}}]\n"),
         )
         .unwrap();
-        let output = Command::new(env!("CARGO_BIN_EXE_concord"))
+        let output = Command::new(env!("CARGO_BIN_EXE_blackmetar"))
             .args(["-t", "-c"])
             .arg(&config)
             .output()

@@ -490,7 +490,7 @@ Build in the VM with the toolchain `commands.md` lists for Windows, then run as 
 
 ```bat
 cargo build --release -p concord-desktop -p bench
-target\release\concord-bench.exe run --mihomo mihomo.exe --core concord=concord:target\release\concord.exe --core go=mihomo:mihomo.exe
+target\release\concord-bench.exe run --mihomo mihomo.exe --core concord=concord:target\release\blackmetar.exe --core go=mihomo:mihomo.exe
 ```
 
 `--link` and `--tun` need Linux, so they are not available on Windows.
@@ -565,7 +565,7 @@ Only the server takes it; the `go` core stays a stock build. Run `concord-bench`
 without `--core`, and always through `cargo xtask bench`, the `go` core is the `--mihomo` binary:
 
 ```bat
-target\release\concord-bench.exe run --mihomo mihomo-fine-clock.exe --core concord=concord:target\release\concord.exe --core go=mihomo:mihomo.exe
+target\release\concord-bench.exe run --mihomo mihomo-fine-clock.exe --core concord=concord:target\release\blackmetar.exe --core go=mihomo:mihomo.exe
 ```
 
 Its results do not compare with ones taken against a stock server, which holds both arms back: with vCPU 0 idle `tuic`

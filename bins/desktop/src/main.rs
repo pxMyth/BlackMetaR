@@ -1,7 +1,7 @@
-//! `concord`: the core process of the desktop app. It reads the session token
+//! `blackmetar`: the core process of the desktop app. It reads the session token
 //! from its standard input, dials the socket the app listens on, proves both ends
 //! hold the token, then speaks length-prefixed JSON frames until that connection ends.
-//! `concord run` runs a profile without an app; see `standalone`. `concord -t` checks one; see
+//! `blackmetar run` runs a profile without an app; see `standalone`. `blackmetar -t` checks one; see
 //! `check`.
 
 mod check;

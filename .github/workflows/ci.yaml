@@ -17,7 +17,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  # The release budget in bytes for the desktop binary, `concord`.
+  # The release budget in bytes for the desktop binary, `blackmetar`.
   CORE_MAX_BYTES: 50000000
 
 jobs:
@@ -191,7 +191,7 @@ jobs:
         run: cargo run --locked -p xtask -- dist --target x86_64-unknown-linux-gnu --out target/dist
 
       - name: Check binary size
-        run: cargo run --locked -p xtask -- check-size target/dist/concord "$CORE_MAX_BYTES"
+        run: cargo run --locked -p xtask -- check-size target/dist/blackmetar "$CORE_MAX_BYTES"
 
       - name: Check that no tracked file changed
         run: git diff --exit-code -- . ':!assets/ca-certificates.crt'
@@ -280,7 +280,7 @@ jobs:
           - target: aarch64-linux-android
             clang: aarch64-linux-android
             abi: arm64-v8a
-            # The release `libconcord.so` budget in bytes.
+            # The release `libblackmetar.so` budget in bytes.
             budget: 46000000
           - target: armv7-linux-androideabi
             clang: armv7a-linux-androideabi
@@ -316,13 +316,13 @@ jobs:
         if: matrix.budget
         uses: ./.github/actions/ca-bundle
 
-      - name: Build release libconcord.so
+      - name: Build release libblackmetar.so
         if: matrix.budget
         run: cargo run --locked -p xtask -- dist --target ${{ matrix.target }} --out target/dist
 
       - name: Check library size
         if: matrix.budget
-        run: cargo run --locked -p xtask -- check-size target/dist/libconcord.so ${{ matrix.budget }}
+        run: cargo run --locked -p xtask -- check-size target/dist/libblackmetar.so ${{ matrix.budget }}
 
   windows:
     name: Windows clippy

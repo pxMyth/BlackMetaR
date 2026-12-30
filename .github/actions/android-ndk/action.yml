@@ -1,6 +1,6 @@
 name: android-ndk
 description: >-
-  Installs the NDK FlClash's `cargoCore` builds `libconcord.so` with and sets the variables it sets for one target.
+  Installs the NDK FlClash's `cargoCore` builds `libblackmetar.so` with and sets the variables it sets for one target.
 
 inputs:
   target:

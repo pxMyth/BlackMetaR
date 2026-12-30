@@ -1,4 +1,4 @@
-//! The cores under test: Concord as the shipped `concord` over its control
+//! The cores under test: Concord as the shipped `blackmetar` over its control
 //! connection, mihomo through `-d <home> -f <config>`. Each runs from a copy of
 //! the binary taken when the run began, so a rebuild halfway through changes nothing.
 
@@ -74,7 +74,7 @@ pub(crate) fn specs(args: &RunArgs) -> Vec<String> {
     let go = |arm: &str, path: Option<&PathBuf>| path.map(|p| format!("{arm}:{}", p.display()));
     let mihomo = args.mihomo.as_ref();
     let defaults = [
-        Some("concord=concord:target/release/concord".into()),
+        Some("concord=concord:target/release/blackmetar".into()),
         go("sing-box=singbox", args.sing_box.as_ref()),
         go("go=mihomo", mihomo.filter(|_| !args.tun || args.tun_mihomo)),
     ];

@@ -124,7 +124,7 @@ class Release(unittest.TestCase):
         target = "x86_64-unknown-linux-gnu"
         dist = Path("dist")
         dist.mkdir()
-        for file in ("LICENSE", "THIRD_PARTY_NOTICES.md", "dist/concord"):
+        for file in ("LICENSE", "THIRD_PARTY_NOTICES.md", "dist/blackmetar"):
             Path(file).touch()
         manifest = dist / "dist.json"
         Path("CHANGELOG.md").write_text("## 2.3.4\nNew")
@@ -133,11 +133,11 @@ class Release(unittest.TestCase):
         versions = dict(line.split("=") for line in result.stdout.splitlines())
         with patch.dict(os.environ, versions, TARGET=target, RUNNER_OS="Linux"):
             for version in ("0.1.1", "2.3.4"):
-                manifest.write_text(json.dumps(dict(version=version, core=dict(file="concord"))))
+                manifest.write_text(json.dumps(dict(version=version, core=dict(file="blackmetar"))))
                 result = subprocess.run(script, capture_output=True)
                 self.assertEqual(result.returncode == 0, version == "2.3.4", result.stderr)
         for suffix in ("", ".tar.gz"):
-            self.assertTrue(Path(f"archives/concord-v{versions['CONCORD_VERSION']}.2-{target}{suffix}").is_file())
+            self.assertTrue(Path(f"archives/blackmetar-v{versions['CONCORD_VERSION']}.2-{target}{suffix}").is_file())
 
     def fixtures(self, build=""):
         os.environ["GITHUB_REF_NAME"] += build
@@ -152,7 +152,7 @@ class Release(unittest.TestCase):
         sums = []
         for target in targets:
             for suffix in ((".exe", ".zip") if "windows" in target else ("", ".tar.gz")):
-                name = "concord-v1.2.3" + build.replace("+", ".") + "-" + target + suffix
+                name = "blackmetar-v1.2.3" + build.replace("+", ".") + "-" + target + suffix
                 (self.downloads / name).write_bytes(name.encode())
                 sums.append(hashlib.sha256(name.encode()).hexdigest() + "  " + name)
         (self.downloads / "SHA256SUMS").write_text("\n".join(sums) + "\n")

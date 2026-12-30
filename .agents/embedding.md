@@ -1,12 +1,12 @@
 # Embedding
 
-How a host runs Concord and talks to it. The methods and types are in `schema/api.json`; the behaviour a host relies on
-beyond the signatures, and the test that holds each item, is in `behaviour-checklist.md`.
+How a host runs BlackMetaR and talks to it. The methods and types are in `schema/api.json`; the behaviour a host relies
+on beyond the signatures, and the test that holds each item, is in `behaviour-checklist.md`.
 
 ## As A Process (Desktop)
 
 1. The host listens on a local endpoint: a Unix socket path, a Windows named pipe, or a loopback TCP port.
-2. It starts `concord` with that endpoint as the only argument; an all-digit argument is a TCP port. No
+2. It starts `blackmetar` with that endpoint as the only argument; an all-digit argument is a TCP port. No
    argument prints an error and exits 1.
 3. It writes a 32-digit lowercase hex session token to the core's standard input. The token reaches the core only
    that way, never on the command line.
@@ -18,7 +18,7 @@ beyond the signatures, and the test that holds each item, is in `behaviour-check
 
 ## In-Process (Android)
 
-`libconcord.so` holds one core per process and speaks only C; a host binds it to its own runtime, so the JNI
+`libblackmetar.so` holds one core per process and speaks only C; a host binds it to its own runtime, so the JNI
 glue, its class names and attaching core threads to the JVM are the host's. `bins/android` exports:
 
 | Function | Purpose |
@@ -47,7 +47,7 @@ again. It also names that network's IPv4 router (`gateway`), which the node asks
 ## In-Process (HarmonyOS)
 
 `bins/ohos` builds the same kind of library for a VPN extension's process; the NAPI glue is the host's. Cargo names the
-file `libconcord_ohos.so`, its soname is `libconcord.so`, and a host packages it under that name. It exports the
+file `libblackmetar_ohos.so`, its soname is `libblackmetar.so`, and a host packages it under that name. It exports the
 `concord-ffi` functions above, those of its `listen` feature (In Another Process Of The App) and:
 
 | Function | Purpose |
@@ -60,7 +60,7 @@ here.
 
 ## In-Process (iOS)
 
-`libconcord_ios.a` links into a Packet Tunnel extension and holds one core per process. It exports the session
+`libblackmetar_ios.a` links into a Packet Tunnel extension and holds one core per process. It exports the session
 functions above, those of its `listen` feature (In Another Process Of The App) and:
 
 | Function | Purpose |
@@ -135,7 +135,7 @@ each declares one policy (`latest`, `drop_oldest`, `resync`) and never blocks co
 opens a stream with a long `maxBatchMs`. While the stream has credit, a `$/credit` with `n` 0 then has the core send at
 once what it holds, or the next event if it holds none, and a `connection.watch` sends by itself once its queue is half
 full. A full one first drops the connections that opened and closed unsent, whole and the first to end first, and counts
-them in `dropped`; it resyncs when there are none. The `log` stream's lowest level is `debug`: release builds of `concord`, `libconcord.so` and `libconcord_ios.a` compile out `trace` records, Concord's and its dependencies'
+them in `dropped`; it resyncs when there are none. The `log` stream's lowest level is `debug`: release builds of `blackmetar`, `libblackmetar.so` and `libblackmetar_ios.a` compile out `trace` records, Concord's and its dependencies'
 (`tracing` and `log` with `release_max_level_debug`), and other builds send them as `debug`. A `log.watch` stops at
 the higher of its `level` and the profile's `log-level`, unless it sets `ignoreLogLevel`, as the controller's
 `/logs` does to match mihomo, whose subscribers get every entry. Engine state and the route
@@ -325,7 +325,7 @@ events are gone, so the host change lands in the same commit as the core it embe
 
 | Variable | When | Effect |
 |---|---|---|
-| `CONCORD_PRODUCT_NAME` | Build | The name end users see: the generated MITM CA's subject and organisation (`<name> CA XXXXXXXX`) and the Android TUN device. Default `Concord`. Read with `option_env!`, so changing it rebuilds |
+| `CONCORD_PRODUCT_NAME` | Build | The name end users see: the generated MITM CA's subject and organisation (`<name> CA XXXXXXXX`) and the Android TUN device. Default `BlackMetaR`. Read with `option_env!`, so changing it rebuilds |
 | `CONCORD_DIST_RELEASE` | Build | Set by `cargo xtask dist` alone. Present, its value is the `Info.plist` path (empty: none), and `CONCORD_MACOS_INFO_PLIST` is not read |
 | `MACOSX_DEPLOYMENT_TARGET` | macOS build | The oldest macOS the core and its C dependencies declare. `cargo xtask dist` sets `13.0` when it is unset or empty and keeps a host's value |
 | `CONCORD_MACOS_INFO_PLIST` | macOS build | The absolute path of an `Info.plist` linked into the desktop executable (empty: none): a non-root core sees other processes' sockets on macOS 27 only under a dotted `CFBundleIdentifier` |

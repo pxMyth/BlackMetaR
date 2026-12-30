@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -9,7 +10,7 @@ use arc_swap::ArcSwap;
 use concord_common::mesh::{MeshClaims, MeshControl};
 use concord_common::sync::lock;
 use concord_common::{
-    Address, ClockOffset, CoreOptions, EventSink, Network, Origin, RouteView, Tasks,
+    Address, ClockOffset, CoreOptions, EventSink, Initiator, Network, Origin, RouteView, Tasks,
 };
 use concord_config::Profile;
 use concord_dns::{QueryError, QueryView};
@@ -169,6 +170,7 @@ pub enum Outcome<'a> {
     Installed {
         general: &'a concord_config::general::General,
         external_ui: Option<&'a concord_net::file_server::ServedDir>,
+        controller_endpoints: &'a apply::external_controller::ControllerEndpoints,
     },
     /// The commit stopped before it installed anything.
     Failed(&'a Failure),
@@ -536,6 +538,21 @@ impl Engine {
     /// runs on its own; a host sets them through `config.patch`.
     pub fn set_profile_controller(&self, owned: bool) {
         self.config.set_standalone(owned);
+    }
+
+    pub async fn controller_dns_query(&self, query: &[u8]) -> io::Result<Vec<u8>> {
+        let Some(runtime) = self.runtime() else {
+            return Err(io::ErrorKind::NotConnected.into());
+        };
+        match concord_dns::admit(query) {
+            concord_dns::Admission::Ignore => Err(io::ErrorKind::InvalidInput.into()),
+            concord_dns::Admission::Reply(reply) => Ok(reply),
+            concord_dns::Admission::Accept => runtime
+                .dns
+                .handle_query(query, Initiator::App)
+                .await
+                .ok_or_else(|| io::ErrorKind::InvalidData.into()),
+        }
     }
 
     pub async fn dns_query(&self, name: &str, qtype: &str) -> Result<QueryView, Failure> {

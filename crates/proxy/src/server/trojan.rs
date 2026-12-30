@@ -30,6 +30,37 @@ pub(super) struct Trojan {
 }
 
 impl Trojan {
+    pub(super) fn serves_over_quic(
+        self: Arc<Self>,
+        stream: BoxStream,
+        peer: Peer,
+        cx: Arc<InboundCx>,
+    ) -> ServeFuture {
+        Box::pin(async move {
+            let Some((user, command, dst, stream)) = bounded(self.open_request(stream)).await
+            else {
+                return;
+            };
+            let inbound = cx.inbound(InboundKind::Trojan, peer.local, user);
+            let mux = Mux::sing_mux(self.mux.clone());
+            match command {
+                CMD_TCP => flows::tcp(stream, dst, inbound, peer, &cx, &mux),
+                CMD_UDP => {
+                    cx.tasks.spawn(packets::serve(
+                        stream,
+                        TrojanFrames,
+                        TrojanFrames,
+                        dst,
+                        inbound,
+                        peer.src,
+                        cx.clone(),
+                    ));
+                }
+                _ => tracing::debug!("{}: trojan command {command} is not served", cx.name),
+            }
+        })
+    }
+
     pub(super) fn new(users: &[TrojanUser]) -> Self {
         Trojan {
             users: users

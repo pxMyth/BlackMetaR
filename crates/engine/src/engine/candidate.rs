@@ -31,6 +31,7 @@ pub(super) struct Fallback {
 #[derive(Clone, Copy)]
 pub(super) struct Base<'a> {
     pub(super) standalone: bool,
+    pub(super) reads_controller: bool,
     pub(super) patch: &'a GeneralPatch,
     pub(super) selections: &'a Arc<SelectionStore>,
     pub(super) options: &'a CoreOptions,
@@ -80,26 +81,44 @@ impl Engine {
                 true => apply::external_ui::check(home, &profile.general)?,
                 false => None,
             };
+            let controller_endpoints = if base.standalone && base.reads_controller {
+                apply::external_controller::ControllerEndpoints::check(home, &profile.general)?
+            } else {
+                Default::default()
+            };
             let peers = (ports.ports(&profile)?, ports.ignored(&profile));
-            Ok((limits, profile, save, external_ui, peers))
+            Ok((
+                limits,
+                profile,
+                save,
+                external_ui,
+                controller_endpoints,
+                peers,
+            ))
         });
         let err = match loaded {
-            Ok((limits, profile, save, external_ui, (peer_ports, ignored))) => {
-                match self.build_over(home, base, profile).await {
-                    Ok(mut built) => {
-                        built.applied.external_ui = external_ui;
-                        built.applied.peer_ports = peer_ports;
-                        built.warnings.settled.extend(ignored);
-                        return Ok(Candidate {
-                            built,
-                            limits,
-                            save,
-                            fallback: None,
-                        });
-                    }
-                    Err(err) => err,
+            Ok((
+                limits,
+                profile,
+                save,
+                external_ui,
+                controller_endpoints,
+                (peer_ports, ignored),
+            )) => match self.build_over(home, base, profile).await {
+                Ok(mut built) => {
+                    built.applied.external_ui = external_ui;
+                    built.applied.controller_endpoints = controller_endpoints;
+                    built.applied.peer_ports = peer_ports;
+                    built.warnings.settled.extend(ignored);
+                    return Ok(Candidate {
+                        built,
+                        limits,
+                        save,
+                        fallback: None,
+                    });
                 }
-            }
+                Err(err) => err,
+            },
             Err(err) => err,
         };
         if keep_running {

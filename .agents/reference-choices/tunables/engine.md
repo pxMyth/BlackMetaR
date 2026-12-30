@@ -2,6 +2,7 @@
 
 | Item | Value | Basis | Citation or derivation |
 |---|---|---|---|
+| `engine::resources::rule_providers::seven_zip::DECODER_MEMORY_KB` | 131072 | C | Separate 128 MiB limit for archive metadata and decoder memory in Rust sevenz-rust2 0.30.0 `src/reader.rs:1940`; allows the 64 MiB default resource payload budget plus dictionary and parser overhead without directing the decoder to allocate memory unboundedly. |
 | `engine::dns_server::FIRST_QUERY_TIMEOUT` | 2 s | B | mihomo's DNS listener is a miekg/dns Server (`dns/server.go:126`) whose first TCP frame read uses `dnsTimeout = 2 s` (`miekg/dns@v1.1.63/client.go:16`, used at `server.go:457,577,597-599`); Concord 2 s matches. |
 | `engine::dns_server::MAX_DATAGRAM` | 512 | B | Query buffer of the `dns.listen` UDP server: mihomo's is a miekg/dns `Server` with `UDPSize` unset (`dns/server.go:114`), which takes `MinMsgSize` = 512 (miekg/dns v1.1.63 `server.go:285-286`, `dns.go:15`). Answers are not bounded by it. |
 | `engine::dns_server::MAX_TCP_QUERIES` | 128 | B | mihomo's DNS listener is a miekg/dns Server (`dns/server.go:126`) that caps queries per TCP connection at `maxTCPQueries = 128` (`miekg/dns@v1.1.63/server.go:18`, used at `:579-584`); Concord 128 matches. |

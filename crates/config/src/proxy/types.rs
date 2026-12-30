@@ -186,6 +186,7 @@ pub enum Transport {
     H2(H2Opts),
     Http(HttpOpts),
     Xhttp(Box<XhttpOpts>),
+    Quic,
 }
 
 impl Transport {
@@ -197,6 +198,7 @@ impl Transport {
             Transport::H2(_) => "h2",
             Transport::Http(_) => "http",
             Transport::Xhttp(_) => "xhttp",
+            Transport::Quic => "quic",
         }
     }
 }
@@ -426,6 +428,13 @@ pub struct AnyTlsOpts {
     pub idle_session_timeout: u32,
     pub min_idle_session: u32,
     pub disable_reuse: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Socks4Opts {
+    pub server: String,
+    pub port: u16,
+    pub username: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -719,6 +728,8 @@ impl ProxyDef {
             | ProxyKind::Hysteria2(_)
             | ProxyKind::Tuic(_)
             | ProxyKind::AnyTls(_)
+            | ProxyKind::Socks4(_)
+            | ProxyKind::Socks4a(_)
             | ProxyKind::Socks5(_)
             | ProxyKind::GostRelay(_)
             | ProxyKind::Http(_)

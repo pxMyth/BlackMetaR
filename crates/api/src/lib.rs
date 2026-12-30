@@ -13,8 +13,8 @@ mod watch;
 pub use bus::EventBus;
 pub use concord_common::Origin;
 pub use concord_engine::{
-    ControllerCors, DelayTarget, IpCidr, RuleView, StatusRanges, TunPatch as ConfigTunUpdate,
-    UpdateRequest as ConfigUpdate,
+    ControllerCors, ControllerEndpoints, DelayTarget, IpCidr, RuleView, StatusRanges,
+    TunPatch as ConfigTunUpdate, UpdateRequest as ConfigUpdate,
 };
 pub use control::{Control, ControlOptions, ControllerSettings, ListedProxyProvider, Reload};
 pub use convert::connection_info;

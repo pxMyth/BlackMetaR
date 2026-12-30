@@ -127,6 +127,7 @@ impl TailnetSlot {
             staged_leases: 0,
             canonical_dir,
             receipts,
+            dns_name: "tailscale".to_owned(),
             inbound: Default::default(),
         };
         let view = ArcSwap::from_pointee(state.view());
@@ -177,7 +178,15 @@ impl TailnetSlot {
     }
 
     pub(crate) fn apply_deferred(&self, event: SlotEvent<'_>) -> (ApplyResult, SlotDeferred) {
-        self.transition(|state| state.apply(event))
+        self.apply_deferred_named(event, "tailscale")
+    }
+
+    pub(crate) fn apply_deferred_named(
+        &self,
+        event: SlotEvent<'_>,
+        dns_name: &str,
+    ) -> (ApplyResult, SlotDeferred) {
+        self.transition(|state| state.apply(event, dns_name))
     }
 
     pub(crate) fn apply(&self, event: SlotEvent<'_>) -> ApplyResult {

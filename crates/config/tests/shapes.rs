@@ -227,13 +227,13 @@ fn the_fallback_filter_is_judged_only_beside_a_fallback_that_is_asked() {
             "dns.fallback-filter.ipcidr",
         ),
         (
-            "dns: {nameserver: ['ts://n', 'system://'], fallback: [8.8.8.8], fallback-filter: {geoip: []}}",
+            "dns: {nameserver: ['ts://n:53', 'system://'], fallback: [8.8.8.8], fallback-filter: {geoip: []}}",
             "dns.fallback-filter.geoip",
         ),
     ]);
     assert_runs(&[
         "dns: {fallback-filter: {geoip: []}}",
-        "dns: {nameserver: ['ts://n'], fallback: [8.8.8.8], fallback-filter: {geoip: []}}",
+        "dns: {nameserver: ['ts://n:53'], fallback: [8.8.8.8], fallback-filter: {geoip: []}}",
     ]);
 }
 
@@ -319,7 +319,7 @@ fn values_the_load_does_not_refuse_still_read_and_load() {
         "tuic-server: {enable: []}",
         "ss-config: []\nvmess-config: {}",
         "sniffer: {sniff: {TLS: [], HTTP: {override-destination: []}}}",
-        "tun: {auto-redirect: [], stack: [], inet6-address: {}, loopback-address: 5}",
+        "tun: {auto-redirect: [], stack: [], loopback-address: 5}",
         "tun: {auto-redirect-input-mark: x, route-address-set: {}}",
         "iptables: []\nexternal-ui: []\ngeodata-mode: []",
         "dns: {some-future-key: []}\nsome-future-section: []",

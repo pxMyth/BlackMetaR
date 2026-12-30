@@ -10,6 +10,7 @@ mod shared;
 mod socket;
 mod tasks;
 mod transport;
+mod v2ray_server;
 
 use std::io;
 use std::pin::Pin;
@@ -37,6 +38,7 @@ pub use self::transport::{
     CONN_WINDOW, DEFAULT_CWND, DEFAULT_SEND_WINDOW, MAX_IDLE, SERVER_STREAMS, STREAM_WINDOW,
     Transport, bbr_window, bbr_window_of, limit_windows, or_default,
 };
+pub use self::v2ray_server::{V2rayQuicHandler, server_endpoint as v2ray_server_endpoint};
 
 /// quic-go's starting point, which mihomo's QUIC clients share: a 100 ms initial RTT
 /// (`DefaultInitialRTT`) and Cubic with a 32-packet initial window
@@ -46,6 +48,29 @@ pub fn transport_config() -> quinn::TransportConfig {
     config
         .initial_rtt(INITIAL_RTT)
         .congestion_controller_factory(Arc::new(cubic(INITIAL_PACKET_SIZE)));
+    config
+}
+
+/// sing-box v1.14.12 `transport/v2rayquic/client.go:80-86` uses quic-go defaults except PMTUD.
+pub fn v2ray_transport_config(
+    limit: Option<concord_common::QuicWindowLimit>,
+) -> quinn::TransportConfig {
+    let mut config = transport_config();
+    // Quinn has fixed receive windows, so use quic-go's steady-state ceilings (params.go:30-34).
+    let (mut stream, mut connection) = (6u32 << 20, 15u32 << 20);
+    if let Some(limit) = limit {
+        stream = stream.min(limit.stream.get());
+        connection = connection.min(limit.connection.get());
+        config.send_window(DEFAULT_SEND_WINDOW.min(u64::from(limit.connection.get())));
+    }
+    config
+        .stream_receive_window(stream.into())
+        .receive_window(connection.into())
+        .datagram_receive_buffer_size(None)
+        .datagram_send_buffer_size(0);
+    if !cfg!(any(target_os = "linux", windows)) {
+        config.mtu_discovery_config(None);
+    }
     config
 }
 

@@ -81,7 +81,10 @@ impl Rig {
         let node = self.node(0).await;
         node.shows(r#"{"state":"Running","self":{"id":"s"}}"#);
         node.runs_on(&["100.64.0.1"]);
-        until(|| self.probe.open() == udp.len()).await;
+        until(|| {
+            self.mesh.inner.active.load().controllable().is_ok() && self.probe.open() == udp.len()
+        })
+        .await;
         node
     }
 
@@ -279,6 +282,7 @@ async fn a_queued_logout_whose_caller_gave_up_never_reaches_the_next_node() {
     rig.apply(rig.spec("second").await, &[]).await;
     let next = rig.node(1).await;
     next.shows(r#"{"state":"Running","self":{"id":"s"}}"#);
+    next.runs_on(&["100.64.0.1"]);
     until(|| rig.mesh.inner.active.load().controllable().is_ok()).await;
     // Taken only once whatever still waited for it has run.
     drop(rig.mesh.inner.commit_right.lock().await);

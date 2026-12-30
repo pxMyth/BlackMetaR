@@ -87,7 +87,7 @@ fn trigger(cause: Cause) -> (&'static str, &'static str, &'static [Platform]) {
             EVERYWHERE,
         ),
         Cause::ProviderEmptied => (
-            "proxy-providers:\n  sub:\n    type: inline\n    override:\n      override-expr: ['.udp = true']\n",
+            "proxy-providers:\n  sub:\n    type: inline\n    override:\n      override-expr: ['.name |= ireduce']\n",
             "proxy-providers.sub",
             EVERYWHERE,
         ),
@@ -102,19 +102,19 @@ fn trigger(cause: Cause) -> (&'static str, &'static str, &'static [Platform]) {
             EVERYWHERE,
         ),
         Cause::DnsUpstreamSkipped => (
-            "dns:\n  nameserver: ['ts://node', 8.8.8.8]\n",
+            "dns:\n  nameserver: ['ts://node:53', 8.8.8.8]\n",
             "dns.nameserver[0]",
             EVERYWHERE,
         ),
         Cause::DnsFallbackDropped => (
-            "dns:\n  nameserver: ['ts://node']\n  fallback: [8.8.8.8]\n",
+            "dns:\n  nameserver: ['ts://node:53']\n  fallback: [8.8.8.8]\n",
             "dns.fallback",
             EVERYWHERE,
         ),
         Cause::DhcpAsSystem => (
             "dns:\n  enable: true\n  nameserver: ['dhcp://en0']\n",
             "dns.nameserver",
-            EVERYWHERE,
+            NOWHERE,
         ),
         Cause::ListenerSkipped => ("ss-config: \"not a url\"\n", "ss-config", EVERYWHERE),
         Cause::ListenerWithoutTls => (ANYTLS_CLIENT_AUTH, "listeners[0]", EVERYWHERE),
@@ -127,14 +127,14 @@ fn trigger(cause: Cause) -> (&'static str, &'static str, &'static [Platform]) {
             EVERYWHERE,
         ),
         Cause::TunAddress => (
-            "tun:\n  inet6-address: ['fdfe::1/126']\n",
-            "tun.inet6-address",
+            "tun:\n  loopback-address: [10.0.0.1]\n",
+            "tun.loopback-address",
             DESKTOP,
         ),
         Cause::TunInvalid => ("tun: {auto-redirect: bad}", "tun.auto-redirect", EVERYWHERE),
         Cause::TunCapture => (
-            "tun: {include-uid-range: ['1:2']}\n",
-            "tun.include-uid-range",
+            "tun: {include-mac-address: ['02:00:00:00:00:01']}\n",
+            "tun.include-mac-address",
             LINUX,
         ),
         Cause::TunDnsMode => ("tun:\n  dns-mode: disabled\n", "tun.dns-mode", DESKTOP),
@@ -156,6 +156,16 @@ fn trigger(cause: Cause) -> (&'static str, &'static str, &'static [Platform]) {
 fn every_cause_warns_only_where_mihomo_does_what_was_asked() {
     for &cause in Cause::ALL {
         let (text, path, platforms) = trigger(cause);
+        if cause == Cause::DhcpAsSystem {
+            for platform in Platform::ALL {
+                assert!(
+                    loaded(text, platform).warnings().iter().all(|warning| {
+                        warning.code() != cause.code() || warning.path() != path
+                    })
+                );
+            }
+            continue;
+        }
         if platforms != EXTENSIONS {
             assert_warns_on(text, cause.code(), path, platforms);
             continue;
@@ -176,7 +186,7 @@ fn every_cause_warns_only_where_mihomo_does_what_was_asked() {
 #[test]
 fn each_tun_key_warns_where_mihomo_reads_it() {
     let table: [(&[Platform], &[&str]); 2] = [
-        (DESKTOP, &["inet6-address", "loopback-address"]),
+        (DESKTOP, &["loopback-address"]),
         (
             NOWHERE,
             &[
@@ -300,10 +310,6 @@ fn invalid_capture_filters_warn_even_when_inactive() {
     for (key, values) in [
         ("include-mac-address", "[false]"),
         ("exclude-mac-address", "[1]"),
-        ("include-uid-range", "[true]"),
-        ("exclude-uid-range", "[null]"),
-        ("exclude-src-port-range", "[1]"),
-        ("exclude-dst-port-range", "true"),
         ("auto-redirect", "'true'"),
         ("route-address-set", "[false]"),
         ("route-exclude-address-set", "routes"),
@@ -322,14 +328,10 @@ fn invalid_capture_filters_warn_even_when_inactive() {
 }
 
 #[test]
-fn linux_warns_for_capture_lists_even_when_the_filter_is_inactive() {
+fn linux_warns_for_mac_lists_even_when_the_filter_is_inactive() {
     for (key, item) in [
         ("include-mac-address", "02:00:00:00:00:01"),
         ("exclude-mac-address", "malformed"),
-        ("include-uid-range", "1:2"),
-        ("exclude-uid-range", "malformed"),
-        ("exclude-src-port-range", "1:2"),
-        ("exclude-dst-port-range", "malformed"),
     ] {
         for flags in [
             "auto-route: false",
@@ -367,22 +369,42 @@ fn an_excluded_route_set_without_redirect_is_info() {
 }
 
 #[test]
-fn tun_non_boolean_ipv6_keeps_the_desktop_warning() {
-    for ipv6 in ["0", "'false'", "'0'"] {
-        let text = format!("ipv6: {ipv6}\ntun: {{inet6-address: ['fdfe::1/126']}}\n");
-        assert_warns_on(&text, "unsupported_key", "tun.inet6-address", DESKTOP);
+fn tun_addresses_are_not_applied_to_a_host_owned_device() {
+    let text = "tun: {enable: true, inet6-address: ['fdfe::1/126']}\n";
+    for platform in Platform::ALL {
+        let profile = loaded(text, platform);
+        let reports = profile.warnings();
+        let warning = reports.iter().find(|w| w.path() == "tun.inet6-address");
+        if DESKTOP.contains(&platform) {
+            assert!(warning.is_none(), "{platform:?}: {reports:?}");
+        } else {
+            let warning = warning.unwrap();
+            assert_eq!(warning.level(), Level::Info);
+            assert!(warning.message().contains("host VPN service"));
+        }
     }
 }
 
 #[test]
-fn tun_invalid_prefixes_warn_even_with_ipv6_off() {
-    for value in [
-        "['not-a-prefix']",
-        "['fdfe::1/126', 'fdfe::2/129']",
-        "'fdfe::1/126'",
+fn linux_ranges_explain_when_they_are_not_applied() {
+    for key in [
+        "include-uid-range",
+        "exclude-uid-range",
+        "exclude-src-port-range",
+        "exclude-dst-port-range",
     ] {
-        let text = format!("ipv6: false\ntun: {{inet6-address: {value}}}\n");
-        assert_warns_on(&text, "unsupported_key", "tun.inet6-address", DESKTOP);
+        let path = format!("tun.{key}");
+        let text = format!("tun: {{enable: true, {key}: ['1:2']}}\n");
+        assert!(!notices(&text).contains(&path));
+        for platform in Platform::ALL.into_iter().filter(|p| *p != Linux) {
+            let found = notice(&text, "unsupported_key", &path, platform);
+            assert_eq!(found.level(), Level::Info);
+            assert!(found.message().contains("Linux TUN auto-route"));
+        }
+        let text = format!("tun: {{enable: true, auto-route: false, {key}: ['1:2']}}\n");
+        let found = notice(&text, "unsupported_key", &path, Linux);
+        assert_eq!(found.level(), Level::Info);
+        assert!(found.message().contains("tun.auto-route is disabled"));
     }
 }
 
@@ -456,17 +478,15 @@ fn dns_mode_warns_only_when_it_asks_for_the_resolver_to_be_left_alone() {
 }
 
 #[test]
-fn a_notice_claims_a_difference_only_where_there_is_one() {
-    let tun = |platform| {
-        let text = "tun:\n  exclude-uid-range: ['1:2']\n";
-        notice(text, "unsupported_key", "tun.exclude-uid-range", platform)
-    };
-    let ignored = "key is not supported by this core and is ignored";
+fn tun_range_reports_when_the_platform_cannot_apply_it() {
+    let text = "tun:\n  exclude-uid-range: ['1:2']\n";
+    assert!(loaded(text, Linux).warnings().is_empty());
+    let entry = notice(text, "unsupported_key", "tun.exclude-uid-range", Macos);
+    assert_eq!(entry.level(), Level::Info);
     assert_eq!(
-        tun(Linux).message(),
-        format!("{ignored}, so the TUN captures other traffic than the profile says")
+        entry.message(),
+        "filter is only applied by Linux TUN auto-route"
     );
-    assert_eq!(tun(Macos).message(), ignored);
 }
 
 #[test]

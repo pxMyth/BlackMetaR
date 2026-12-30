@@ -495,20 +495,25 @@ mod tests {
     #[test]
     fn excluded_ports_return_for_both_protocols() {
         let mut o = options();
-        o.exclude_src_port = vec![IdRange::single(123)];
+        o.exclude_src_port = vec![IdRange {
+            start: 123,
+            end: 125,
+        }];
         o.exclude_dst_port = vec![IdRange {
             start: 8000,
             end: 8010,
         }];
-        let text = install(&o, &[], Family::V4);
-        let rules = rules_of(&text, PREROUTING);
-        for expected in [
-            "-p tcp -m tcp --sport 123 -j RETURN",
-            "-p tcp -m tcp --dport 8000:8010 -j RETURN",
-            "-p udp -m udp --sport 123 -j RETURN",
-            "-p udp -m udp --dport 8000:8010 -j RETURN",
-        ] {
-            assert!(rules.contains(&expected), "{expected}");
+        for family in [Family::V4, Family::V6] {
+            let text = install(&o, &[], family);
+            let rules = rules_of(&text, PREROUTING);
+            for expected in [
+                "-p tcp -m tcp --sport 123:125 -j RETURN",
+                "-p tcp -m tcp --dport 8000:8010 -j RETURN",
+                "-p udp -m udp --sport 123:125 -j RETURN",
+                "-p udp -m udp --dport 8000:8010 -j RETURN",
+            ] {
+                assert!(rules.contains(&expected), "{family:?}: {expected}");
+            }
         }
     }
 

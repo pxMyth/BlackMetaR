@@ -46,7 +46,7 @@ impl MuxServe {
 /// Routing capabilities for one connection or sub-stream matching `sing-box` router layering.
 /// A physical TCP socket for Brutal can exist only on `SingMux` / `SingMuxUot`.
 #[derive(Clone)]
-pub(super) enum Mux {
+pub(crate) enum Mux {
     None,
     UotOnly,
     Sing(Arc<MuxServe>, Option<Arc<std::net::TcpStream>>),

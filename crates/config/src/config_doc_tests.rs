@@ -24,7 +24,10 @@ const NOT_SHOWN: &str = "restls-opts tlsmirror-opts mekya-opts mkcp-opts ws-path
     disable-cookies path-in-bundle kcp-tun mekya-config mkcp-config res-tls tlsmirror-config proxies.shadowquic.zero-rtt
     proxies.socks5.sni proxies.wireguard.allowed-ips proxies.snell.obfs-opts proxies.vless.xhttp-opts.download-settings
     listeners.hysteria2-realm.alpn listeners.shadowsocks.users.name listeners.vless.xhttp-config.uplink-chunk-size
-    listeners.vless.xhttp-config.uplink-http-method override-expr";
+    listeners.vless.xhttp-config.uplink-http-method override-expr
+    proxies.socks4.udp-over-tcp proxies.socks4a.udp-over-tcp
+    listeners.trojan.network listeners.trojan.transport listeners.vless.network listeners.vless.transport
+    listeners.vmess.network listeners.vmess.transport";
 /// Keys read only without a certificate or only with the whole profile, and a user's name where another list of users
 /// is read by the same path.
 const NOT_READ: [&str; 4] = ["type", "allow-insecure", "standalone", "users.alice"];

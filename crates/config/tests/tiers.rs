@@ -56,6 +56,19 @@ const SAMPLES: &[(&str, &str)] = &[
     ("memory-safety-margin", "memory-safety-margin: 5242880"),
     ("memory-report-only", "memory-report-only: true"),
     ("external-controller", "external-controller: 127.0.0.1:9090"),
+    (
+        "external-controller-pipe",
+        r#"external-controller-pipe: '\\.\pipe\blackmetar-sample'"#,
+    ),
+    (
+        "external-controller-unix",
+        "external-controller-unix: controller.sock",
+    ),
+    (
+        "external-controller-tls",
+        "external-controller-tls: 127.0.0.1:9443",
+    ),
+    ("external-doh-server", "external-doh-server: /dns-query"),
     ("secret", "secret: sample"),
     (
         "external-controller-cors",
@@ -214,6 +227,26 @@ const SAMPLES: &[(&str, &str)] = &[
     ("tun.exclude-uid", "tun: {exclude-uid: [1000]}"),
     ("tun.exclude-src-port", "tun: {exclude-src-port: [5000]}"),
     ("tun.exclude-dst-port", "tun: {exclude-dst-port: [5000]}"),
+    (
+        "tun.include-uid-range",
+        "tun: {include-uid-range: ['1000:1999']}",
+    ),
+    (
+        "tun.exclude-uid-range",
+        "tun: {exclude-uid-range: ['1500:1600']}",
+    ),
+    (
+        "tun.exclude-src-port-range",
+        "tun: {exclude-src-port-range: ['5000:5010']}",
+    ),
+    (
+        "tun.exclude-dst-port-range",
+        "tun: {exclude-dst-port-range: ['8000:8010']}",
+    ),
+    (
+        "tun.inet6-address",
+        "tun: {inet6-address: ['fd00:1::1/126']}",
+    ),
     ("tun.auto-redirect", "tun: {auto-redirect: true}"),
     (
         "tun.auto-redirect-input-mark",
@@ -299,6 +332,10 @@ const SAMPLES: &[(&str, &str)] = &[
         "mesh: {tailscale: {enable: true, hostname: laptop}}",
     ),
     ("mesh.tailscale.enable", "mesh: {tailscale: {enable: true}}"),
+    (
+        "mesh.tailscale.name",
+        "mesh: {tailscale: {enable: true, name: office}}",
+    ),
     (
         "mesh.tailscale.hostname",
         "mesh: {tailscale: {enable: true, hostname: laptop}}",
@@ -437,7 +474,7 @@ fn every_applied_key_changes_what_loads() {
         for key in tiers.t0.iter().chain(tiers.t1) {
             let path = path(section, key);
             let mut options = LoadOptions::default();
-            if path.ends_with("-mac-address") {
+            if section == "tun" {
                 options.capabilities.platform = Platform::Linux;
             }
             let (empty, _) = loaded_with(baseline(&path), &options).unwrap();

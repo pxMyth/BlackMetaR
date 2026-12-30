@@ -68,6 +68,56 @@ impl Vless {
         self.mux = mux;
         self
     }
+
+    pub(super) fn serves_over_quic(
+        self: Arc<Self>,
+        stream: BoxStream,
+        peer: Peer,
+        cx: Arc<InboundCx>,
+    ) -> ServeFuture {
+        Box::pin(async move {
+            let opened = if let Some(decryption) = &self.decryption {
+                bounded(async {
+                    let mut encrypted = decryption.handshake(stream).await.ok()?;
+                    let request = self.request(&mut encrypted).await?;
+                    let stream: BoxStream = match request.flow {
+                        Flow::Plain => Box::new(HeadFirst::new(encrypted, RESPONSE.to_vec())),
+                        Flow::Vision => Box::new(Vision::serve_encrypted(
+                            encrypted,
+                            RESPONSE.to_vec(),
+                            request.id,
+                        )),
+                    };
+                    Some((stream, request))
+                })
+                .await
+            } else {
+                let mut buffered = BufReader::with_capacity(512, stream);
+                bounded(self.request(&mut buffered))
+                    .await
+                    .and_then(|request| {
+                        if request.flow == Flow::Vision {
+                            return None;
+                        }
+                        Some((
+                            Box::new(HeadFirst::new(unread(buffered), RESPONSE.to_vec()))
+                                as BoxStream,
+                            request,
+                        ))
+                    })
+            };
+            let Some((stream, request)) = opened else {
+                return;
+            };
+            relay(
+                stream,
+                request,
+                peer,
+                &cx,
+                &Mux::sing_mux_uot(Arc::default()),
+            );
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,29 +141,17 @@ struct Request {
 }
 
 impl Vless {
+    async fn read_request<R: AsyncRead + Unpin>(&self, io: &mut R) -> Option<Request> {
+        let (id, flow, target) = read_wire_request(io).await?;
+        self.authorize(id, flow, target)
+    }
+
     async fn request<R: AsyncRead + Unpin>(&self, io: &mut R) -> Option<Request> {
-        if io.read_u8().await.ok()? != VERSION {
-            return None;
-        }
-        let mut id = [0u8; 16];
-        io.read_exact(&mut id).await.ok()?;
-        let mut addons = vec![0u8; usize::from(io.read_u8().await.ok()?)];
-        io.read_exact(&mut addons).await.ok()?;
-        let flow = match addon_flow(&addons)? {
-            [] => Flow::Plain,
-            flow if flow == FLOW_VISION.as_bytes() => Flow::Vision,
-            _ => return None,
-        };
-        let command = io.read_u8().await.ok()?;
-        let target = match command {
-            CMD_MUX => Target::Mux,
-            CMD_TCP => Target::Tcp(VMESS.read(io).await.ok()?),
-            CMD_UDP => Target::Udp(VMESS.read(io).await.ok()?),
-            other => {
-                let _ = VMESS.read(io).await.ok()?;
-                Target::Other(other)
-            }
-        };
+        let (id, flow, target) = read_wire_request(io).await?;
+        self.authorize(id, flow, target)
+    }
+
+    fn authorize(&self, id: [u8; 16], flow: Flow, target: Target) -> Option<Request> {
         let account = self.users.get(&id)?;
         // `service.go:115-119`: a request without a flow is taken from any user.
         if flow == Flow::Vision && !account.vision {
@@ -126,6 +164,32 @@ impl Vless {
             target,
         })
     }
+}
+
+async fn read_wire_request<R: AsyncRead + Unpin>(io: &mut R) -> Option<([u8; 16], Flow, Target)> {
+    if io.read_u8().await.ok()? != VERSION {
+        return None;
+    }
+    let mut id = [0u8; 16];
+    io.read_exact(&mut id).await.ok()?;
+    let mut addons = vec![0u8; usize::from(io.read_u8().await.ok()?)];
+    io.read_exact(&mut addons).await.ok()?;
+    let flow = match addon_flow(&addons)? {
+        [] => Flow::Plain,
+        flow if flow == FLOW_VISION.as_bytes() => Flow::Vision,
+        _ => return None,
+    };
+    let command = io.read_u8().await.ok()?;
+    let target = match command {
+        CMD_MUX => Target::Mux,
+        CMD_TCP => Target::Tcp(VMESS.read(io).await.ok()?),
+        CMD_UDP => Target::Udp(VMESS.read(io).await.ok()?),
+        other => {
+            let _ = VMESS.read(io).await.ok()?;
+            Target::Other(other)
+        }
+    };
+    Some((id, flow, target))
 }
 
 fn relay(stream: BoxStream, request: Request, peer: Peer, cx: &Arc<InboundCx>, mux: &Mux) {

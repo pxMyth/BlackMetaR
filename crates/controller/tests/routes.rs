@@ -110,7 +110,14 @@ impl Rig {
             control.config_apply(whole(dir.path())).await.unwrap();
         }
         let stop = CancellationToken::new();
-        let served = tokio::spawn(concord_controller::serve(control.clone(), stop.clone()));
+        let served = if profile_controller {
+            tokio::spawn(concord_controller::serve_standalone(
+                control.clone(),
+                stop.clone(),
+            ))
+        } else {
+            tokio::spawn(concord_controller::serve(control.clone(), stop.clone()))
+        };
         let rig = Rig {
             control,
             bus,
@@ -161,6 +168,32 @@ struct Reply {
     status: u16,
     head: String,
     body: String,
+}
+
+#[tokio::test]
+async fn external_doh_requires_a_bearer_and_does_not_replace_the_rest_api() {
+    let rig = Rig::with_profile(true, &format!("{PROFILE}external-doh-server: /dns-query\n")).await;
+    let auth = [("Upgrade", "websocket")];
+    let unauthorized = raw(rig.port, "GET", "/dns-query?token=s3cret", &auth, None).await;
+    assert_eq!(unauthorized.status, 401);
+    assert_eq!(rig.call("GET", "/dns-query?dns=!", None).await.status, 400);
+    assert_eq!(rig.call("POST", "/dns-query", None).await.status, 415);
+    assert_eq!(rig.call("PUT", "/dns-query", None).await.status, 405);
+    assert_eq!(rig.call("GET", "/version", None).await.status, 200);
+    rig.stop.cancel();
+    rig.served.await.unwrap();
+
+    let profile = format!(
+        "{PROFILE}external-doh-server: /dns-query\nexternal-controller-tls: 127.0.0.1:1\ntls: {{certificate: missing.pem}}\n"
+    );
+    let embedded = Rig::with_profile(false, &profile).await;
+    assert_eq!(embedded.call("GET", "/dns-query", None).await.status, 404);
+    assert_eq!(
+        embedded.control.external_controller().borrow().endpoints,
+        Default::default()
+    );
+    embedded.stop.cancel();
+    embedded.served.await.unwrap();
 }
 
 impl Reply {

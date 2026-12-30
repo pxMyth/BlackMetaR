@@ -80,6 +80,7 @@ pub(crate) fn cond_payload(cond: &Cond) -> String {
         Cond::SrcPort(r) | Cond::DstPort(r) | Cond::InPort(r) | Cond::Dscp(r) => r.text.clone(),
         Cond::Network(NetworkKind::Tcp) => "tcp".to_string(),
         Cond::Network(NetworkKind::Udp) => "udp".to_string(),
+        Cond::Protocol(protocol) => protocol.name().to_string(),
         Cond::Uid(r) => uids(r),
         Cond::InType(list) | Cond::InUser(list) | Cond::InName(list) | Cond::RematchName(list) => {
             list.join("/")
@@ -105,6 +106,7 @@ pub(crate) fn rule_payload(def: &RuleDef) -> Cow<'_, str> {
         Cond::InType(_) => raw_payload(&def.text).to_uppercase().into(),
         Cond::IpCidr(c) | Cond::IpCidr6(c) | Cond::SrcIpCidr(c) => c.to_string().into(),
         Cond::Network(_)
+        | Cond::Protocol(_)
         | Cond::UrlRegex(_)
         | Cond::UserAgent(_)
         | Cond::And(_)

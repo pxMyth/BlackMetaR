@@ -21,6 +21,7 @@ aho-corasick = { workspace = true }
 maxminddb = { workspace = true }
 prost = { workspace = true }
 ruzstd = { workspace = true }
+flate2 = { workspace = true }
 arc-swap = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

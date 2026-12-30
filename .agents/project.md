@@ -1,9 +1,9 @@
 # Project
 
-Concord is a proxy core written from scratch in Rust; it is not a fork of mihomo, but reads the same configuration
-and aims at the same behaviour. A host application controls it over a typed JSON-RPC 2.0 API described by
-`schema/api.json`. Its main embedder is FlClash, which checks this repository out as `concord/` and builds it from
-there. Toolchain: Rust as pinned in `rust-toolchain.toml`, edition 2024.
+BlackMetaR is a Rust proxy core derived from Concord. It reads mihomo's configuration and aims at the same
+behaviour. A host application controls it over a typed JSON-RPC 2.0 API described by `schema/api.json`. FlClash
+integrates the upstream core by checking it out as `concord/`. Toolchain: Rust as pinned in `rust-toolchain.toml`,
+edition 2024.
 
 ## Direction
 
@@ -33,9 +33,9 @@ silently:
 | Ignore and warn | The key does not change routing, or the app overrides it |
 
 A profile's `listeners`, `tunnels`, `ss-config`, `vmess-config` and `tuic-server` open with the global ports on
-`engine.start` and close on `engine.stop`; `external-controller-tls`, `-unix`, `-pipe` and the like are never opened. The exception is `external-controller`: `concord-controller` serves the Clash API at the
-profile's address when the core runs on its own, and at the address a host gives in `config.patch` when it is
-embedded; with neither, nothing opens.
+`engine.start` and close on `engine.stop`. Standalone runs serve the Clash API using the configured controller
+listeners. Embedded runs take only the controller address the host gives through the API; profile TLS, Unix socket,
+named pipe and DoH settings do not open additional listeners in that mode.
 `GEOIP` reads only the mmdb; `GeoIP.dat` and `geodata-mode` are ignored with a warning. Do not add the dat path back.
 `docs/compatibility.md` lists what is left out, what is partial and the deliberate differences from mihomo; keep it
 current when scope changes.
@@ -50,11 +50,11 @@ FlClash, the main host, or another. A method goes in with its first caller and o
 | Concord `crates/proto` | Wire types, error kinds, the method registry (execution class, cancellation, streams, capabilities) and the generated schema |
 | Concord `crates/api`, `rpc`, `message`, `ipc`, `ffi` | Typed methods over the engine; their dispatch; JSON-RPC sessions, cancellation and credit-based streams, which neither know the engine nor link it; the socket or pipe framing and token handshake; the C ABI that Android and Dart FFI share |
 | Concord `crates/embed` | What every in-process binary does alike: the runtime, the core's assembly and its once-per-process start |
-| Concord `bins/desktop`, `bins/android`, `bins/ios`, `bins/ohos` | The `concord` executable, the `libconcord.so` C libraries for Android and HarmonyOS and the `libconcord_ios.a` C library for iOS: argument parsing, signals, platform hooks |
+| Concord `bins/desktop`, `bins/android`, `bins/ios`, `bins/ohos` | The `blackmetar` executable, the `libblackmetar.so` C libraries for Android and HarmonyOS and the `libblackmetar_ios.a` C library for iOS: argument parsing, signals, platform hooks |
 | Concord engine | Engine state (`created → initialized → configured → running`, or `failed`) and the route counters; the Core is the source of truth for both |
 | The FlClash host | What the user wants: whether the engine is to run, the settings, and making the config it is given. On the desktop also the Core's process: who starts it, who stops it, leases, session generations. `engine.start` and `engine.stop` are requests to the engine, not the user's intent |
 | FlClash's Android service and VPN extensions | What only they hold: the TUN's descriptor, `protect`, the network under the tunnel and the memory left |
-| FlClash build hooks | `plugins/setup/` and the `:core` Gradle module's `cargoCore` task run `cargo xtask dist` and package what it returns: `concord` as `FlClashCore` on desktop, `libconcord.so` beside FlClash's own JNI glue over its C ABI on Android; both set `CONCORD_PRODUCT_NAME` |
+| FlClash build hooks | `plugins/setup/` and the `:core` Gradle module's `cargoCore` task run `cargo xtask dist` and package what it returns: `blackmetar` as `FlClashCore` on desktop, `libblackmetar.so` beside FlClash's own JNI glue over its C ABI on Android; both set `CONCORD_PRODUCT_NAME` |
 | FlClash `test/core/api/contract_test.dart` | Checks every Dart call and DTO against `schema/api.json` |
 
 The Core keeps no record of intent. Latest-intent arbitration for start, stop and restart happens in the host before
@@ -65,7 +65,7 @@ runtime selections) is left to the Core, which must report the problem as an err
 dial that would loop through its own `dialer-proxy`, for example, fails with `DialerLoop`.
 
 Nothing in Concord is named after a host. The name end users see (the MITM CA's subject and the Android TUN device) is
-`concord_common::PRODUCT_NAME`, read from `CONCORD_PRODUCT_NAME` at build time with `Concord` as the default; a host
+`concord_common::PRODUCT_NAME`, read from `CONCORD_PRODUCT_NAME` at build time with `BlackMetaR` as the default; a host
 sets it, and Concord's code, docs and file names stay neutral.
 
 A protocol change regenerates `schema/` (`cargo xtask schema`) in the same commit and needs the matching FlClash

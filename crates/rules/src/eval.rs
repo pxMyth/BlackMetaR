@@ -6,6 +6,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
 use concord_common::domain::{has_suffix, lowercase};
+use concord_common::meta::SniffedProtocol;
 use concord_common::{FlowMeta, InboundKind, Network, RouteState};
 use concord_config::domain::wildcard_match;
 use concord_config::filter::Matcher;
@@ -91,6 +92,7 @@ pub(crate) enum Node {
         mode: ProcessMode,
     },
     Network(Network),
+    Protocol(SniffedProtocol),
     Uid(Box<[UidRange]>),
     RuleSet {
         handle: Arc<RuleSetHandle>,
@@ -395,10 +397,9 @@ impl<'a> Ev<'a> {
                 bits,
                 src,
                 resolves,
-            } => match self.view_ip(*src, *resolves)? {
-                Some(ip) => ip_suffix_match(*rule, *bits, ip),
-                None => false,
-            },
+            } => self
+                .view_ip(*src, *resolves)?
+                .is_some_and(|ip| ip_suffix_match(*rule, *bits, ip)),
             Node::Port { kind, ranges } => self.port_in(*kind, ranges),
             Node::Dscp(_) | Node::InUser(_) | Node::InName(_) | Node::InType(_) => {
                 self.arrival_rule(node)
@@ -424,6 +425,7 @@ impl<'a> Ev<'a> {
                 }
             }
             Node::Network(network) => self.flow.network == *network,
+            Node::Protocol(protocol) => self.state.sniffed_protocol == Some(*protocol),
             Node::Uid(ranges) => match self.process()?.2 {
                 Some(uid) if uid != 0 => ranges.iter().any(|r| (r.start..=r.end).contains(&uid)),
                 _ => false,

@@ -82,7 +82,9 @@ pub(super) fn without_tun(mut servers: Vec<SocketAddr>, tun: &[IpAddr]) -> Optio
 }
 
 #[cfg(linux_host)]
-pub use resolved::system_upstreams;
+pub use resolved::{dhcp_dns, system_upstreams};
+#[cfg(windows)]
+pub use win::dhcp_dns;
 
 #[cfg(windows)]
 pub fn system_dns(excluded: &[String]) -> Option<Vec<SocketAddr>> {

@@ -993,7 +993,13 @@ mod tests {
     #[test]
     fn port_filters_return() {
         let mut o = options();
-        o.exclude_src_port = vec![IdRange::single(22)];
+        o.exclude_src_port = vec![
+            IdRange::single(22),
+            IdRange {
+                start: 8000,
+                end: 8010,
+            },
+        ];
         o.exclude_dst_port = vec![IdRange {
             start: 6000,
             end: 6010,
@@ -1003,6 +1009,8 @@ mod tests {
         for wanted in [
             "l4proto tcp sport 22 return",
             "l4proto udp sport 22 return",
+            "l4proto tcp sport 8000-8010 return",
+            "l4proto udp sport 8000-8010 return",
             "l4proto tcp dport 6000-6010 return",
             "l4proto udp dport 6000-6010 return",
         ] {

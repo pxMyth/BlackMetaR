@@ -73,6 +73,50 @@ impl AuthIds {
 }
 
 impl Vmess {
+    pub(super) fn serves_over_quic(
+        self: Arc<Self>,
+        stream: BoxStream,
+        peer: Peer,
+        cx: Arc<InboundCx>,
+    ) -> ServeFuture {
+        Box::pin(async move {
+            let mut buffered = BufReader::with_capacity(512, stream);
+            let Some((user, request, target)) = bounded(self.request(&mut buffered)).await else {
+                return;
+            };
+            let (key, iv) = request.response_aead_keys();
+            let Some(head) = seal_response_header(&request, &key, &iv) else {
+                return;
+            };
+            let Ok(stream) = VmessStream::server(unread(buffered), request, head, &key, &iv) else {
+                return;
+            };
+            let inbound = cx.inbound(InboundKind::Vmess, peer.local, user);
+            let mux = Mux::sing_mux_uot(self.mux.clone());
+            match target {
+                RequestTarget::Tcp(dst) => {
+                    flows::tcp(Box::new(stream), dst, inbound, peer, &cx, &mux)
+                }
+                RequestTarget::Udp(dst) => {
+                    let mode = if matches!(&dst, Address::Domain(host, _) if host.as_str() == PACKET_ADDR_MAGIC)
+                    {
+                        VmessPacketMode::PacketAddr
+                    } else {
+                        VmessPacketMode::Fixed(dst)
+                    };
+                    let session = Arc::new(VmessPackets::new(stream, mode, &cx.tasks));
+                    cx.tasks.spawn(packets::serve_session(
+                        session,
+                        inbound.over_tcp(),
+                        peer.src,
+                        cx.clone(),
+                    ));
+                }
+                RequestTarget::Mux => flows::mux_cool(Box::new(stream), inbound, peer, &cx, &mux),
+            }
+        })
+    }
+
     pub(super) fn new(users: &[VmessUser], seen: Arc<AuthIds>, clock: Arc<ClockOffset>) -> Self {
         let accounts = users
             .iter()

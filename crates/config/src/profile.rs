@@ -163,6 +163,20 @@ fn validate_mesh_dialer(mesh: &MeshConfig, names: &Names) -> Result<()> {
     Ok(())
 }
 
+fn read_profile_proxy_provider(
+    name: &str,
+    map: Map,
+    report: &mut LoadReport,
+) -> Result<ProxyProviderDef> {
+    if name == RESERVED_PROVIDER {
+        return Err(ConfigError::new(format!(
+            "can not defined a provider called `{RESERVED_PROVIDER}`"
+        )));
+    }
+    read_proxy_provider(name, map, report)
+        .map_err(|err| err.prefixed(&format!("parse proxy provider {name} error: ")))
+}
+
 fn parse_provider_proxies(
     providers: &[ProxyProviderDef],
     options: &LoadOptions,
@@ -447,7 +461,7 @@ fn resolve_groups(
     Ok((groups, refused))
 }
 
-fn note_ignored_sections(raw: &RawConfig, report: &mut LoadReport) {
+fn note_ignored_sections(raw: &RawConfig, report: &mut LoadReport, controller_tls: bool) {
     for key in [
         "certificate",
         "private-key",
@@ -455,6 +469,9 @@ fn note_ignored_sections(raw: &RawConfig, report: &mut LoadReport) {
         "client-auth-cert",
         "ech-key",
     ] {
+        if controller_tls && key != "ech-key" {
+            continue;
+        }
         if raw.tls.get(key).is_some_and(|value| {
             value
                 .as_str()
@@ -469,14 +486,13 @@ fn note_ignored_sections(raw: &RawConfig, report: &mut LoadReport) {
     }
 }
 
-fn note_dhcp_upstreams(dns: &DnsConfig, report: &mut LoadReport) {
-    if dns.enable {
+fn note_dhcp_upstreams(dns: &DnsConfig, platform: Platform, report: &mut LoadReport) {
+    if dns.enable && !matches!(platform, Platform::Linux | Platform::Windows) {
         for key in dns.dhcp_keys() {
             report.warn(
-                Cause::DhcpAsSystem,
+                Cause::DnsUpstreamSkipped,
                 key,
-                "a dhcp:// upstream is treated as system://: no DHCP client runs and its \
-                 servers are not bound to the interface",
+                "interface DHCP DNS is unavailable on this platform; it does not use system DNS instead",
             );
         }
     }
@@ -487,7 +503,7 @@ pub fn load_raw(mut raw: RawConfig, options: &LoadOptions) -> Result<Profile> {
     let mut report = std::mem::take(&mut raw.report);
     let mut modules = crate::mitm::modules::read(&mut raw, &options.modules, options.module_limit);
     let shapes = raw.take_shapes()?;
-    let (general, general_notes) = shapes.general;
+    let (mut general, general_notes) = shapes.general;
     let (dns, dns_notes) = shapes.dns.build(general.ipv6)?;
     let tun = crate::tun::load(&raw, shapes.tun, platform, &mut report)?;
     let sniffer = shapes.sniffer.build()?;
@@ -497,8 +513,13 @@ pub fn load_raw(mut raw: RawConfig, options: &LoadOptions) -> Result<Profile> {
     let geo = GeoConfig::from_map(&raw.geox_url)?;
     let hosts = parse_hosts(&raw.hosts, &mut report)?;
 
-    note_ignored_sections(&raw, &mut report);
-    note_dhcp_upstreams(&dns, &mut report);
+    let controller_tls = !general.controller_listeners.https.is_empty();
+    if controller_tls {
+        general.controller_listeners.tls =
+            crate::general::ControllerTlsInput::read(&raw.tls, &mut report);
+    }
+    note_ignored_sections(&raw, &mut report, controller_tls);
+    note_dhcp_upstreams(&dns, platform, &mut report);
 
     let mesh = MeshConfig::read(&raw.mesh)?;
     let mut names = Names::initial(&mesh);
@@ -538,20 +559,15 @@ pub fn load_raw(mut raw: RawConfig, options: &LoadOptions) -> Result<Profile> {
 
     let mut proxy_providers = Vec::with_capacity(raw.proxy_providers.len());
     for (name, map) in std::mem::take(&mut raw.proxy_providers) {
-        if name == RESERVED_PROVIDER {
-            return Err(ConfigError::new(format!(
-                "can not defined a provider called `{RESERVED_PROVIDER}`"
-            )));
-        }
-        let mut provider = read_proxy_provider(&name, map, &mut report)
-            .map_err(|err| err.prefixed(&format!("parse proxy provider {name} error: ")))?;
-        // The expressions can set `dialer-proxy` or `skip-cert-verify`, so its nodes must not run
-        // without them.
-        if provider.override_.has_expressions {
+        let mut provider = read_profile_proxy_provider(&name, map, &mut report)?;
+        if let Some(index) = provider.override_.expressions.unsupported() {
             report.warn(
                 Cause::ProviderEmptied,
                 format!("proxy-providers.{name}"),
-                "override.override-expr is not supported by this core; the provider has no proxies",
+                format!(
+                    "override.override-expr[{index}] is not supported by this core; \
+                     the provider has no proxies"
+                ),
             );
             provider.source = ProxySource::Inline {
                 payload: Vec::new(),
@@ -811,7 +827,12 @@ rules:
     }
 
     #[test]
-    fn a_dns_server_of_a_node_set_aside_is_skipped_and_a_list_of_only_those_answers_refused() {
+    fn tailscale_dns_keeps_named_servers_and_refuses_invalid_entries_without_fallback() {
+        let named = load_text("dns: {nameserver: ['ts://node'], nameserver-policy: {'+.ts.net': 'tailscale://node'}, fallback: [8.8.8.8]}").unwrap();
+        let scheme = crate::dns::UpstreamScheme::Tailscale;
+        assert_eq!(named.dns.nameserver[0].scheme, scheme);
+        assert_eq!(named.dns.nameserver_policy[0].servers[0].scheme, scheme);
+        assert!(named.dns.fallback.is_empty());
         a_node_dns_server_is_skipped("ts", "tailscale");
     }
 
@@ -845,7 +866,7 @@ rules:
 
     fn a_node_dns_server_is_skipped(first: &str, second: &str) {
         let profile = load_text(&format!(
-            "dns:\n  nameserver: ['{first}://node', 8.8.8.8]\n  nameserver-policy: {{'+.ts.net': '{second}://node'}}\n",
+            "dns:\n  nameserver: ['{first}://node:53', 8.8.8.8]\n  nameserver-policy: {{'+.ts.net': '{second}://node:53'}}\n",
         ))
         .unwrap();
         let texts: Vec<&str> = profile
@@ -1069,18 +1090,18 @@ proxy-groups:
     }
 
     #[test]
-    fn a_rule_provider_path_in_bundle_is_warned_and_the_provider_kept() {
+    fn a_rule_provider_path_in_bundle_is_kept_for_external_providers() {
         let text = "rule-providers:\n  cn: {type: http, behavior: domain, format: mrs, url: \"https://a.test/cn.mrs\", path: ./cn.mrs, path-in-bundle: geo/geosite/cn.mrs}\n  \
                     own: {type: inline, behavior: domain, payload: [a.test], path-in-bundle: x}\n\
                     rules:\n  - RULE-SET,cn,DIRECT\n  - RULE-SET,own,DIRECT\n  - MATCH,DIRECT\n";
         let profile = load_text(text).unwrap();
         assert_eq!(profile.rule_providers.len(), 2);
-        let reported = profile.warnings();
-        let warned: Vec<_> = reported.iter().map(|w| (w.code(), w.path())).collect();
         assert_eq!(
-            warned,
-            [("not_applied", "rule-providers.cn.path-in-bundle")]
+            profile.rule_providers[0].path_in_bundle.as_deref(),
+            Some("geo/geosite/cn.mrs")
         );
+        assert_eq!(profile.rule_providers[1].path_in_bundle, None);
+        assert!(profile.warnings().is_empty());
     }
 
     #[test]
@@ -1214,13 +1235,12 @@ proxy-groups:
     fn a_dns_entry_keeps_its_parts_and_reports_parse_errors() {
         let text = "dns:\n  enable: true\n  nameserver:\n\
                     \x20   - ts://user:hunter2@node/hunter2\n\
-                    \x20   - dhcp://user:hunter2?x@en0\n\
                     \x20   - rcode://user:hunter2@refused\n\
                     \x20   - https://resolver.example/dns-query/a@b\n";
         let profile = load_text(text).unwrap();
         let reported = profile.warnings();
         let paths: Vec<&str> = reported.iter().map(|w| w.path()).collect();
-        assert_eq!(paths, ["dns.nameserver[0]", "dns.nameserver"]);
+        assert_eq!(paths, ["dns.nameserver[0]"]);
         let warned = format!("{reported:?}");
         assert!(
             warned.contains("ts://user:hunter2@node/hunter2"),
@@ -1240,6 +1260,7 @@ proxy-groups:
             ("udp://[a]hunter2/x@a.test", "invalid address"),
             ("udp://a:hunter2:b/x@a.test", "too many colons in address"),
             ("rcode://u:hunter2#x@refused", "unsupported RCode type"),
+            ("dhcp://user:hunter2?x@en0", "invalid DHCP interface name"),
         ] {
             let refused = error(&format!("dns:\n  nameserver: ['{entry}']\n"));
             assert!(
@@ -1255,25 +1276,21 @@ proxy-groups:
     }
 
     #[test]
-    fn a_dhcp_interface_upstream_is_warned_once_per_key() {
-        let text = "dns:\n  enable: true\n  nameserver: [\"dhcp://en0\", \"dhcp://en1\", 8.8.8.8]\n  fallback: [\"dhcp://en1\"]\n";
-        let profile = load_str(text, &LoadOptions::default()).unwrap();
-        let reported = profile.warnings();
-        let warned: Vec<_> = reported.iter().map(|w| (w.path(), w.message())).collect();
-        assert_eq!(
-            warned,
-            [
-                (
-                    "dns.nameserver",
-                    "a dhcp:// upstream is treated as system://: no DHCP client runs and its servers are not bound to the interface"
-                ),
-                (
-                    "dns.fallback",
-                    "a dhcp:// upstream is treated as system://: no DHCP client runs and its servers are not bound to the interface"
-                ),
-            ]
-        );
-        assert!(warned_paths("dns:\n  enable: false\n  nameserver: [\"dhcp://en0\"]\n").is_empty());
+    fn unsupported_dhcp_discovery_is_warned_once_per_key() {
+        let text = "dns:\n  enable: true\n  nameserver: ['dhcp://en0', 'dhcp://en1', 8.8.8.8]\n  fallback: ['dhcp://en1']\n";
+        for platform in Platform::ALL {
+            let mut options = LoadOptions::default();
+            options.capabilities.platform = platform;
+            let profile = load_str(text, &options).unwrap();
+            let reported = profile.warnings();
+            let warned: Vec<_> = reported.iter().map(|w| w.path()).collect();
+            if matches!(platform, Platform::Linux | Platform::Windows) {
+                assert!(warned.is_empty(), "{platform:?}: {warned:?}");
+            } else {
+                assert_eq!(warned, ["dns.nameserver", "dns.fallback"]);
+            }
+        }
+        assert!(warned_paths("dns:\n  enable: false\n  nameserver: ['dhcp://en0']\n").is_empty());
     }
 
     #[test]
@@ -1407,9 +1424,9 @@ proxy-groups:
     }
 
     #[test]
-    fn a_provider_with_override_expr_is_emptied_and_the_profile_still_loads() {
+    fn a_provider_with_unsupported_override_expr_is_emptied_and_the_profile_still_loads() {
         let profile = load_text(
-            "proxy-providers:\n  sub:\n    type: http\n    url: https://example.com/s\n    path: s.yaml\n    override:\n      override-expr:\n        - '.udp = true'\nproxy-groups:\n  - {name: G, type: select, use: [sub]}\nrules:\n  - MATCH,G\n",
+            "proxy-providers:\n  sub:\n    type: http\n    url: https://example.com/s\n    path: s.yaml\n    override:\n      override-expr:\n        - '.udp = true | .name |= ireduce'\nproxy-groups:\n  - {name: G, type: select, use: [sub]}\nrules:\n  - MATCH,G\n",
         )
         .unwrap();
         assert_eq!(
@@ -1420,9 +1437,90 @@ proxy-groups:
         );
         assert!(
             warned_paths(
-                "proxy-providers:\n  sub:\n    type: inline\n    override:\n      override-expr: ['.udp = true']\n")
+                "proxy-providers:\n  sub:\n    type: inline\n    override:\n      override-expr: ['.name |= ireduce']\n")
             .contains(&"proxy-providers.sub".to_string())
         );
+    }
+
+    #[test]
+    fn provider_expressions_change_nodes_after_filtering_and_overrides() {
+        let profile = load_text(
+            r#"proxy-providers:
+  sub:
+    type: inline
+    filter: '^original$'
+    override:
+      udp: false
+      additional-prefix: 'prefix-'
+      override-expr:
+        - '.name = "renamed|" + .name | .udp = true'
+        - '(select(.udp == true) | .port) = 1080'
+        - '(select(.udp == false) | .port) = 2'
+        - '.metadata["label.with.dot"] = "temporary"'
+        - '.metadata.note = null'
+        - 'del(.metadata."label.with.dot")'
+        - 'del(.metadata.missing.field)'
+        - '.metadata.labels = ["h2", "http/1.1"] | .metadata.labels[] |= upcase'
+        - '.metadata.labels[-1] = "final"'
+        - '.metadata.items[2].enabled = true'
+        - '(.metadata.items[] | select(.enabled) | .label) = (.name | upcase)'
+        - 'del(.metadata.items[0])'
+    payload:
+      - {name: original, type: socks5, server: s.test, port: 1}
+      - {name: filtered, type: socks5, server: s.test, port: 1}
+"#,
+        )
+        .unwrap();
+        let provider = &profile.proxy_providers[0];
+        let selected = provider
+            .select_proxies(provider.initial_payload().to_vec())
+            .unwrap();
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0]["name"], "renamed|prefix-original");
+        assert_eq!(selected[0]["udp"], true);
+        assert_eq!(selected[0]["port"], 1080);
+        assert_eq!(
+            selected[0]["metadata"],
+            serde_json::json!({
+                "note": null, "labels": ["H2", "final"],
+                "items": [null, {"enabled": true, "label": "RENAMED|PREFIX-ORIGINAL"}]
+            }),
+        );
+        assert!(
+            !profile
+                .warnings()
+                .iter()
+                .any(|entry| entry.code() == "provider_emptied")
+        );
+    }
+
+    #[test]
+    fn malformed_provider_expression_reports_its_index_without_values() {
+        let text = "proxy-providers:\n  sub:\n    type: inline\n    override:\n      \
+                    override-expr: ['.udp = true', '.password = \"unfinished-secret']\n";
+        let error = load_text(text).err().expect("reject malformed expression");
+        let error = error.to_string();
+        assert!(error.contains("parse proxy provider sub"), "{error}");
+        assert!(error.contains("override.override-expr[1]"), "{error}");
+        assert!(!error.contains("unfinished-secret"), "{error}");
+    }
+
+    #[test]
+    fn sparse_override_expansion_is_rejected_before_publishing_nodes() {
+        let text = r#"proxy-providers:
+  sub:
+    type: inline
+    override:
+      override-expr:
+        - '.udp = true | .metadata.labels[1000000000] = "private-value"'
+    payload:
+      - {name: original, type: socks5, server: s.test, port: 1}
+"#;
+        let error = load_text(text).err().expect("reject oversized array");
+        let error = error.to_string();
+        assert!(error.contains("override.override-expr[0]"), "{error}");
+        assert!(error.contains("length limit exceeded"), "{error}");
+        assert!(!error.contains("private-value"), "{error}");
     }
 
     #[test]

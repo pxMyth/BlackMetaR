@@ -178,6 +178,30 @@ impl MeshClaims for TailnetSlot {
         })
     }
 
+    async fn answer_explicit_tailscale(&self, node: &str, query: &[u8]) -> io::Result<Vec<u8>> {
+        let view = self.view();
+        let unavailable = || {
+            io::Error::new(
+                io::ErrorKind::NotConnected,
+                "Tailscale DNS node is not connected",
+            )
+        };
+        if node != view.dns_name
+            || !matches!(view.authority, Authority::Own)
+            || view.snapshot.state() != MeshState::Running
+        {
+            return Err(unavailable());
+        }
+        let tunnel = self.ready_tunnel(view.permit())?.ok_or_else(unavailable)?;
+        tunnel
+            .exchange_admitted(view.rev, query)
+            .await
+            .map_err(|err| match err {
+                ExchangeErr::Io(err) => err,
+                ExchangeErr::StaleRev => unavailable(),
+            })
+    }
+
     async fn settled(&self) {
         let mut rx = self.0.events.subscribe();
         if !self.0.view.load().is_waiting() {

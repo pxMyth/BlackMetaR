@@ -608,7 +608,7 @@ mod tests {
     #[test]
     fn a_tun_key_that_changes_what_is_captured_says_so() {
         let reported = loaded_warnings(
-            "iptables: {enable: true}\ntun:\n  include-package: [a.b]\n  exclude-uid-range: ['1:2']\n  endpoint-independent-nat: true\n",
+            "iptables: {enable: true}\ntun:\n  include-package: [a.b]\n  endpoint-independent-nat: true\n",
         );
         let warned: Vec<(&str, &str, &str)> = reported
             .iter()
@@ -623,11 +623,6 @@ mod tests {
                     "unsupported_key",
                     "tun.include-package",
                     "key is not supported by this core and is ignored, so the TUN captures other apps than the profile says; an app that embeds the core picks the apps itself"
-                ),
-                (
-                    "unsupported_key",
-                    "tun.exclude-uid-range",
-                    "key is not supported by this core and is ignored, so the TUN captures other traffic than the profile says"
                 ),
                 ("unsupported_key", "tun.endpoint-independent-nat", plain),
             ]

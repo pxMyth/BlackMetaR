@@ -473,7 +473,7 @@ async fn running_without_self_keeps_remembered_names_off_profile_dns() {
     ));
     assert!(matches!(update(RUNNING_WITH_ROUTE), ApplyResult::Applied));
     assert_eq!(slot.name(host), NameClaim::Yes);
-    assert!(slot.view().is_controllable());
+    assert_eq!(slot.view().mesh_status().state, MeshState::Starting);
 }
 
 pub(super) fn stub_tunnel(tasks: &Tasks, stop: &CancellationToken) -> Arc<Tunnel> {

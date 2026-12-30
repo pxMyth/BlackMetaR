@@ -16,7 +16,7 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
-use super::run;
+use super::Serving;
 
 const PATIENCE: Duration = Duration::from_secs(10);
 
@@ -69,7 +69,11 @@ async fn serving(
     let open = open(port);
     let (set, in_force) = watch::channel(open.clone());
     let sessions = Tasks::current(TaskTracker::new(), CancellationToken::new());
-    tokio::spawn(run(control, listener, (Arc::new(open), in_force), sessions));
+    tokio::spawn(async move {
+        Serving::new(control, (Arc::new(open), in_force), sessions, false)
+            .run_tcp(listener)
+            .await
+    });
     let connection = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
     (set, BufReader::new(connection))
 }

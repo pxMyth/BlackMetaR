@@ -82,6 +82,7 @@ pub struct Meta {
     pub src_ip: Option<IpAddr>,
     pub dns_mode: Option<DnsMode>,
     pub sniff_host: Option<Host>,
+    pub protocol: Option<concord_common::meta::SniffedProtocol>,
     pub dst_port: u16,
 }
 
@@ -104,6 +105,7 @@ impl Meta {
             dst_port: self.dst_port,
             dns_mode: &mut self.dns_mode,
             sniff_host: &mut self.sniff_host,
+            protocol: &mut self.protocol,
         }
     }
 }

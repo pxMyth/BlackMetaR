@@ -1,7 +1,7 @@
 # Compatibility With mihomo
 
-Concord reads the configuration mihomo reads and aims to behave as mihomo does. This file lists where it does not:
-deliberate differences, what is left out, and what is supported only in part. It was last checked against
+BlackMetaR inherits Concord's Clash profile support and aims to behave as mihomo does. This file lists deliberate
+differences, what is left out, and what is supported only in part. The Concord baseline was last checked against
 mihomo Alpha `d46a8e8b` and sing-box `v1.15.0-alpha.13`: inbound listeners, outbound nodes and their
 handshakes, the data path, configuration and providers, rules, sniffing and geo data, the external controller and the
 core's lifecycle, multiplexing, QUIC, TLS records and socket options.
@@ -18,9 +18,8 @@ core's lifecycle, multiplexing, QUIC, TLS records and socket options.
 
 A report entry reaches `warning` in three cases.
 
-- The result differs from mihomo on the platform running the profile. For example, Concord treats a
-  `dhcp://<interface>` DNS server as a system resolver, and on Linux it ignores the `tun.include-uid-range`
-  filter that mihomo applies with `tun.auto-route` enabled.
+- The result differs from mihomo on the platform running the profile. For example, a
+  `dhcp://<interface>` DNS server is unavailable on some platforms.
 - mihomo rejects the profile or reports an error for the same item. For example, an out-of-range
   `mixed-port` leaves the listener closed.
 - A declaration for a feature that mihomo lacks has no effect. Examples include a rule that names a missing
@@ -48,7 +47,7 @@ is not an unsigned 32-bit number, and a route set value that is not a list of st
 where `auto-redirect` runs (desktop Linux, TUN enabled); anywhere else they are left unset with a
 warning.
 
-`config.warnings` and `concord -t` return both levels, each with its `level` and a stable `code`; an `info` entry reaches
+`config.warnings` and `blackmetar -t` return both levels, each with its `level` and a stable `code`; an `info` entry reaches
 only the log, at the `info` level, and an app that lists warnings shows none for a profile that has only those.
 
 Setting a top-level `port`, `mixed-port`, `socks-port`, `redir-port` or `tproxy-port` to 0 turns off that listener.
@@ -81,9 +80,9 @@ have is ignored without an entry, as in mihomo.
 | Behaviour | mihomo | Concord |
 |---|---|---|
 | A node of an unsupported type, or one whose options cannot be built | The whole profile fails, or, for options checked when connecting, the node's connections fail | The node is set aside with a warning |
-| `listeners`, `tunnels`, `ss-config`, `vmess-config` and `tuic-server` | Opened when the profile loads | Opened when the host starts the listeners, as with the ports, and closed when it stops them; `concord run` starts them at once. See Partial Support for what they serve |
-| `external-controller-tls`, `-unix`, `-pipe` and `external-doh-server` | Opened | Never opened; the host opens listeners through the API |
-| `external-controller`, `secret`, `external-controller-cors`, `external-ui` and `external-ui-name` | Read from the profile | Read from the profile when Concord runs on its own (`concord run`). An app that embeds Concord sets the first three itself and serves no `external-ui`, and the profile's values are ignored, noted at `info` |
+| `listeners`, `tunnels`, `ss-config`, `vmess-config` and `tuic-server` | Opened when the profile loads | Opened when the host starts the listeners, as with the ports, and closed when it stops them; `blackmetar run` starts them at once. See Partial Support for what they serve |
+| `external-controller-tls`, `-unix`, `-pipe` and `external-doh-server` | Opened | Standalone only. HTTPS uses the configured TLS pair; local sockets and pipes are restricted to local authorized clients. The DoH route requires bearer authorization |
+| `external-controller`, `secret`, `external-controller-cors`, `external-ui` and `external-ui-name` | Read from the profile | Read from the profile when Concord runs on its own (`blackmetar run`). An app that embeds Concord sets the first three itself and serves no `external-ui`, and the profile's values are ignored, noted at `info` |
 | An `external-ui` that is outside the home directory, passes through a symlink, or is a file | Served: a directory outside it when `SAFE_PATHS` lists it, and a symlink is followed | Refused: the apply fails, naming the key and the path. A name under the directory that passes through a symlink answers 404 |
 | `external-ui` taken out of the profile | The directory stays served until the process restarts | `/ui/` closes when the profile is reloaded with `SIGHUP`. A `PUT /configs` leaves it served, as in mihomo |
 | Dashboard changes in an app that embeds Concord | mihomo's embedded builds refuse `PUT`/`PATCH /configs`, `PATCH /rules/disable` and the geo update | Allowed, except `PUT /configs` and `tun` in `PATCH /configs`, which belong to the app; the app is told of every change so it stays in step |
@@ -145,12 +144,12 @@ have is ignored without an entry, as in mihomo.
 | A number too wide for its field in a rule or group, such as `DST-PORT,70000`, `DSCP,300` or `tolerance: -1` | Cut to the field's width without a warning | Refused when loading |
 | A decimal where an integer belongs | Unquoted, it is cut to a whole number, so `30.50` is 30; quoted, it is refused | A number with no fraction, such as `30.0` or `1e3`, is read quoted or not. Any other is cut the same way only when written plainly, like `30.5`; other spellings (quoted, or with a trailing 0, an exponent, a `+`, or a leading dot or zero) are refused, as is a decimal with `_` in it, such as `1_000.0` |
 | The replacement text of `override.proxy-name` | .NET rules: `$1x` is group 1 followed by `x` | Rust `regex` rules: `$1x` names a group called `1x`, so write `${1}x` |
-| TUN capture keys including `include-uid-range`, `exclude-uid-range`, `exclude-src-port-range`, `exclude-dst-port-range`, `inet6-address`, `loopback-address`, `include-android-user`, `include-package` and `exclude-package` | Desktop platforms use `loopback-address` and, with IPv6 enabled, `inet6-address`. Desktop Linux parses range lists before applying filters | Ignored. Address and capture filters warn as described above. The package and Android user keys are always `info`. The embedding app picks the apps itself |
+| TUN capture ranges and platform-specific addresses | Desktop platforms use `loopback-address` and, with IPv6 enabled, `inet6-address`. Desktop Linux parses range lists before applying filters | Linux `auto-route` supports the four UID and port range lists. Desktop `inet6-address` applies when IPv6 is enabled. `loopback-address` and Android package and user filters are not applied; the embedding app picks the apps itself |
 | `iptables` | Installs redirect rules on Linux | Ignored, noted at `info`; Concord does not run as a Linux router |
 | A DoH upstream's name in DNS records, logs and errors | The whole URL | `scheme://host:port`: the path, which may carry an access token, goes to the server alone, so upstreams that differ only in their path are named alike |
 | A DNS entry's values in config errors and warnings | A bad port, address or RCode name is quoted, as is an invalid `ecs` value | Only the key, the index and the reason, or for `ecs` the upstream and the option; an unsupported scheme is still named. A password written without escapes can land in any of those places |
 | An invalid `name-cert-verify` value | Used as written when a certificate is verified | Refused when a DNS upstream, node or listener sets up its TLS, without quoting the value |
-| `memory-watchdog`, `memory-limit`, `memory-safety-margin`, `memory-report-only` | Not keys | Concord extensions for the opt-in process memory watchdog (disabled by default; byte units for `memory-limit` and `memory-safety-margin`). Enabled while the engine is running whenever the resolved value has `memory-watchdog: true`, `memory-report-only: true`, `memory-limit > 0`, or `memory-safety-margin > 0`. Precedence is host explicit RPC `config.apply`/`config.patch` `options` > startup `concord run` CLI flags (`--memory-watchdog`, `--memory-limit`, `--memory-safety-margin`, `--memory-report-only`), or in the iOS library the limit and margin it starts with, > profile YAML. In RPC `options`, omitted fields keep the current host override, while `0` / `false` clears the host override and falls back to CLI/YAML; `SIGHUP` and controller `PUT /configs` reload YAML while preserving both host and CLI overrides. Mode selection: positive `memory-limit` uses fixed-limit mode (`MemoryLimit`); otherwise `Available` mode is used where the OS exposes available memory (Linux/Android cgroup or `/proc/meminfo`, Windows `GlobalMemoryStatusEx`, iOS `os_proc_available_memory`). Where there is no figure to read, as on macOS desktop without a limit or after a failed read, the watchdog stays off and logs a warning when the configuration is applied. `memory-report-only: true` still publishes pressure and runs lossless pool/allocator release, skipping only connection close and session/DNS resets |
+| `memory-watchdog`, `memory-limit`, `memory-safety-margin`, `memory-report-only` | Not keys | Concord extensions for the opt-in process memory watchdog (disabled by default; byte units for `memory-limit` and `memory-safety-margin`). Enabled while the engine is running whenever the resolved value has `memory-watchdog: true`, `memory-report-only: true`, `memory-limit > 0`, or `memory-safety-margin > 0`. Precedence is host explicit RPC `config.apply`/`config.patch` `options` > startup `blackmetar run` CLI flags (`--memory-watchdog`, `--memory-limit`, `--memory-safety-margin`, `--memory-report-only`), or in the iOS library the limit and margin it starts with, > profile YAML. In RPC `options`, omitted fields keep the current host override, while `0` / `false` clears the host override and falls back to CLI/YAML; `SIGHUP` and controller `PUT /configs` reload YAML while preserving both host and CLI overrides. Mode selection: positive `memory-limit` uses fixed-limit mode (`MemoryLimit`); otherwise `Available` mode is used where the OS exposes available memory (Linux/Android cgroup or `/proc/meminfo`, Windows `GlobalMemoryStatusEx`, iOS `os_proc_available_memory`). Where there is no figure to read, as on macOS desktop without a limit or after a failed read, the watchdog stays off and logs a warning when the configuration is applied. `memory-report-only: true` still publishes pressure and runs lossless pool/allocator release, skipping only connection close and session/DNS resets |
 | Picking a dead `fallback` member | Stores the pick, then tests the member; a connection during the test drops the pick (`adapter/outboundgroup/fallback.go:105-145`) | Stores the pick, then tests the member; a connection during the test uses another member, and the pick stays until the test decides |
 | A group that lists another group whose providers have not loaded yet | The listed group is tested as its `empty-fallback`, and the result stands until the next interval | The same first test, and another one as soon as such a provider first loads |
 | The idle connections of a `hysteria`, `hysteria2`, `tuic`, `shadowquic`, `ssh`, `anytls`, `mieru`, `naive` or `trusttunnel` node, the tunnel of a `masque` or `openvpn` node, and the connections of one with `smux`, `grpc` or `xhttp` with `reuse-settings` | Stay open once the node has been used or tested | Stay open only while the current rules, mode and group picks lead to the node; otherwise each closes when its last stream ends, as idle connections do in sing-box. When a phone goes to sleep, an app that embeds Concord can have it close those not in use at that moment too; the next connection dials again. A delay test of such a node sends one request before the one it times, unless `unified-delay` is on |
@@ -175,7 +174,7 @@ have is ignored without an entry, as in mihomo.
 | TrustTunnel connections when the network changes | Kept | Closed, with the tunnels on them, and dialled again for the next tunnel |
 | Tailscale control and relay lookups in `fake-ip` mode | A nameserver pointing at the core's own DNS listener can return a fake address | With or without `dialer-proxy`, the node's local lookups use `proxy-server-nameserver` when configured and the main group otherwise. Only the node's own resolver handles direct plain UDP or TCP queries to the active `dns.listen` internally, including queries to resolve nameserver hosts. This covers the bound IP and port and compatible loopback addresses on a wildcard listener. Concord applies `hosts` and the main DNS policy without running `dns` scripts, generating fake addresses or recording reverse mappings. A repeated question fails only that upstream. If the listener fails to bind, queries still go to the configured server. Apps still receive fake addresses |
 | What a Tailscale node's `dialer-proxy` carries | The node's TCP and its UDP (`adapter/outbound/tailscale.go:154-178`); a node whose UDP listener cannot be opened through the proxy does not come up | Control and DERP. The node's UDP (STUN, direct peer connections, port mapping) and the port mapper's requests to the local gateway leave from the device, so the node comes up whether or not the proxy carries UDP. sing-box's `detour` on a Tailscale endpoint also leaves UDP on the device, but dials DERP from the device as well; Concord keeps DERP on the `dialer-proxy`, so a network that blocks DERP does not cut the node off from its peers |
-| Tailscale (`mesh.tailscale` vs `proxies: type: tailscale`) | Configured as a `proxies` entry (`type: tailscale`), routed by rules, with `ts://` DNS upstreams | Configured as a device-level joined network under `mesh.tailscale` (`enable: true` required; default `false`, matching `tun`, `dns`, `sniffer`, and `ntp`); `proxies` entries of `type: tailscale` are set aside with a warning pointing to `mesh.tailscale`, and `ts://`/`tailscale://` DNS upstreams are skipped with a warning. When `mesh.tailscale.enable` is `true`, Concord reserves the built-in `TAILSCALE` outbound (excluded from `include-all`, in the `GLOBAL` Concord adds only while `exit-node` is set, rejected as a duplicate proxy or group name) and claims tailnet names, split-DNS suffixes, tailnet IPs and accepted subnet routes ahead of mode (`rule`, `global`, `direct`) and rules; a domain-only connection meets the subnet routes only through the lookup an IP rule or a final `DIRECT` makes |
+| Tailscale (`mesh.tailscale` vs `proxies: type: tailscale`) | Configured as a `proxies` entry (`type: tailscale`), routed by rules, with `ts://` DNS upstreams | Configured as a device-level joined network under `mesh.tailscale` (`enable: true` required; default `false`, matching `tun`, `dns`, `sniffer`, and `ntp`); `proxies` entries of `type: tailscale` are set aside with a warning pointing to `mesh.tailscale`, and `ts://`/`tailscale://` DNS upstreams name the single joined node (default `tailscale`). When `mesh.tailscale.enable` is `true`, Concord reserves the built-in `TAILSCALE` outbound (excluded from `include-all`, in the `GLOBAL` Concord adds only while `exit-node` is set, rejected as a duplicate proxy or group name) and claims tailnet names, split-DNS suffixes, tailnet IPs and accepted subnet routes ahead of mode (`rule`, `global`, `direct`) and rules; a domain-only connection meets the subnet routes only through the lookup an IP rule or a final `DIRECT` makes |
 | The TUN's TCP stack | `tun.stack` picks one, by default `mips` (metacubex/mipstack) | Always sing-box's Go stack (sing-tun), so the TUN rows below differ from mihomo's default |
 | A TUN client that completes the handshake with a wrong ACK number | Resets that segment and keeps the half-open connection | An ACK past the SYN-ACK is answered with an ACK; one short of it resets and drops the connection, as in sing-tun |
 | An empty IP fragment on the TUN | An IPv4 one is ignored; a later IPv6 one discards what was gathered of the datagram | Gives the datagram its header and adds no bytes, as in sing-tun |
@@ -239,7 +238,7 @@ an interface is not used unbound on HarmonyOS: its queries fail.
 
 ## Local storage
 
-With `concord run`, `profile.store-selected` defaults to true. When storage is available, a change or clear is synced
+With `blackmetar run`, `profile.store-selected` defaults to true. When storage is available, a change or clear is synced
 to `selected.bin` before the controller replies. A storage error is logged and the routing choice still takes effect.
 A forced exit can lose an in-flight change. On startup or reload the core restores picks by group name when the
 selected node is still a member. For an external provider, it checks the first available list. A new manual choice or
@@ -332,7 +331,7 @@ paths, fields, status codes, `Authorization: Bearer` secret and CORS. The differ
   `sniffing`, `skip-auth-prefixes` and the like) is refused with status 400 naming the settings, and nothing in it is
   applied; mihomo applies them.
 - `PUT /configs` reads a `path` only inside the home directory; `SAFE_PATHS` is not read. The profile, given by
-  `path` or `payload` or, with neither, the file `concord run` started with, replaces the working `config.yaml` once
+  `path` or `payload` or, with neither, the file `blackmetar run` started with, replaces the working `config.yaml` once
   it is installed, and is not installed when that file cannot be written; mihomo leaves the file alone.
 - `PUT /configs` without `force=true` keeps `port`, `socks-port`, `mixed-port`, `redir-port`, `tproxy-port`,
   `allow-lan`, `bind-address`, `lan-allowed-ips`, `lan-disallowed-ips` and `skip-auth-prefixes` as they are, as mihomo
@@ -375,11 +374,6 @@ paths, fields, status codes, `Authorization: Bearer` secret and CORS. The differ
   sets a `password`, `version-hint` or `restls-script`; only vmess reads `tlsmirror-opts`, and only when it sets a
   `primary-key`. The lists of types, networks and plugins are the `T2_*` constants in
   `crates/config/src/proxy/parse.rs`.
-- A provider's `override.override-expr`: the provider gets no proxies and a warning, because its nodes must not run
-  without the expressions.
-- A rule provider's `path-in-bundle`: `BundleMRS.7z` is not read, so a provider whose local file is missing loads
-  from its `url` or fails to load, as in mihomo when the home directory has no `BundleMRS.7z`. The key is ignored,
-  noted at `info`.
 - `uselightgbm`, `collectdata`, `sample-rate` and `prefer-asn` on a `smart` group, the top-level `lgbm-auto-update`,
   `lgbm-update-interval` and `lgbm-url`, and `profile.smart-collector-size`: ignored, noted at `info` when one asks
   for something, because Concord trains no model, collects no data and does not key nodes by ASN.
@@ -411,8 +405,17 @@ paths, fields, status codes, `Authorization: Bearer` secret and CORS. The differ
 
 ## Partial Support
 
+- **Rule provider bundles:** `path-in-bundle` reads a named entry from `BundleMRS.7z` under the core home when
+  the provider's local file cannot be loaded. Extraction is bounded and only that entry is parsed as rules. A corrupt
+  or missing entry does not replace live rules or the provider cache.
+
+- **Provider `override.override-expr`:** supports assignment, update, deletion, object and array paths, pipelines,
+  conditional updates and selected value operations such as `sub` and `sort`. Expressions run after fixed overrides
+  and name rewrites. This is not the full mihomo expression language. An unsupported expression leaves the provider
+  empty with a warning; an update that exceeds the provider's expression budget does not publish new nodes.
+
 - **Inbound servers** (`listeners`, `tunnels`, `ss-config`, `vmess-config`, `tuic-server`): the `http`, `socks`,
-  `mixed`, `redir`, `tproxy`, `tunnel`, `shadowsocks`, `snell`, `vmess`, `vless`, `trojan`, `tuic`, `hysteria2`,
+  `mixed`, `redir`, `tproxy`, `tunnel`, `shadowsocks`, `snell`, `vmess`, `vless`, `trojan`, `tuic`, `hysteria`, `hysteria2`,
   `hysteria2-realm`, `anytls`, `mieru`, `shadowquic`, `naive`, `trusttunnel` and `masque` types are served, with `users`, `rule`, `proxy`,
   `routing-mark` and, on the stream protocols, TLS with `client-auth-type`, `ech-key`, `ws-path`, `grpc-service-name` and
   (on `vless`) `xhttp-config` (`auto`, `stream-one`, `stream-up` and `packet-up` over HTTP/1.1 and HTTP/2 on TCP,
@@ -434,6 +437,9 @@ paths, fields, status codes, `Authorization: Bearer` secret and CORS. The differ
   `anyExtendedKeyUsage` is refused, where mihomo takes it.
   An AnyTLS listener with those settings and an incomplete server certificate and key pair stays closed
   even with `allow-insecure: true`.
+  VMess, VLESS and Trojan listeners accept `network: quic` for V2Ray QUIC: raw bidirectional QUIC streams over TLS,
+  with `h3` as the default ALPN, not HTTP/3 framing. A QUIC listener does not also bind TCP or serve another transport.
+  ECH and non-TLS wrappers are not available for this carrier.
   `IN-NAME`, `IN-TYPE`, `IN-USER` and `IN-PORT` match their flows as in mihomo. A listener of another type, or one
   that asks for something not served (`res-tls`, `tlsmirror-config`,
   `mkcp-config`, `mekya-config`, `kcp-tun`,
@@ -463,6 +469,10 @@ paths, fields, status codes, `Authorization: Bearer` secret and CORS. The differ
   padding headers is served unpadded. Over HTTP/2 and HTTP/3 a request without valid credentials gets a 407 whatever else is wrong with it, a
   malformed target gets a 400, a request head over 64 KiB is refused, and a connection with no open stream closes after
   3 minutes. `X-Forwarded-For` is ignored: rules see the address that connected.
+  Hysteria v1 listeners accept TCP and UDP over QUIC, with `users`, `auth` or `auth-str`. FakeTCP and nondefault
+  values for `udp-mtu`, `cwnd` or `bbr-profile` are refused on this listener.
+  TrustTunnel listeners accept authenticated CONNECT over HTTP/1.1 and HTTP/2 over TLS and over HTTP/3 on the QUIC
+  listener. They do not forward the ICMP service.
   JLS listeners, TCP and QUIC, check less of an authenticated ClientHello than jls-tls does, which no mihomo or Concord client notices: key exchange is X25519MLKEM768, X25519 or P-256 (not P-384, P-521 or the other hybrids), taking the first of these the client sent a key share for; the cipher suite is the client's first, or ChaCha20-Poly1305 when the machine lacks AES-GCM hardware; and `early_data`, `renegotiation_info`, older versions in `supported_versions`, and repeated server names or short or miscounted PSK binders are ignored rather than rejected. A client that sends a TLS warning alert before its ClientHello is handed to `dest` at once, where jls-tls would skip up to 16 of them. When a fallback relay fails, both connections are dropped without a clean shutdown.
   `reality-config` in front of `vmess`, `vless` and `trojan` is served as metacubex/utls
   `v1.9.0-alpha.1` serves it, `limit-fallback-upload` and `-download` included, and its `dest` is dialed through the
@@ -703,9 +713,11 @@ paths, fields, status codes, `Authorization: Bearer` secret and CORS. The differ
   read: with `auto-route` the TUN becomes the system resolver on every desktop platform, macOS included, where mihomo
   leaves it off unless `dns-mode` asks; the macOS entry lives in the dynamic store and goes away with the process.
   So `dns-mode: disabled` with `auto-route` gets a warning on desktop platforms.
-  The keys that narrow what the TUN captures by package, Android user, uid range or port range,
-  and `inet6-address` and `loopback-address`, are ignored. The report warns for address changes and capture filters
-  as described above. An app that embeds Concord picks the apps that go through its TUN itself.
+  Desktop Linux with `auto-route` supports the inclusive ranges in `include-uid-range`, `exclude-uid-range`,
+  `exclude-src-port-range` and `exclude-dst-port-range` in addition to single values. UID filters only apply to
+  locally generated traffic. Desktop `inet6-address` applies when IPv6 is enabled; an empty list suppresses IPv6
+  interface addresses. Package names, Android users, and `loopback-address` are not applied. An app that embeds the
+  core picks the apps that go through its TUN itself.
 - **TUN `auto-redirect`:** desktop Linux with nftables or iptables; it needs `auto-route`. TCP that the TUN would capture is
   redirected by the kernel to a listener of the core and routed by its original destination, as `Redir` traffic of
   the TUN inbound; UDP and ICMP stay on the TUN. The rules live in the nftables table `inet concord`, which the kernel
@@ -757,10 +769,13 @@ paths, fields, status codes, `Authorization: Bearer` secret and CORS. The differ
   asks the stub and gets the core's own answers back, fake-ip addresses included. Those lookups do not follow
   systemd-resolved's per-link routing domains or its DNS over TLS, and a change of its servers is seen at the next
   network change or within 5 seconds. When the TUN's own were the only servers, `default-nameserver` is asked.
-- **DNS:** a `dhcp://<interface>` upstream runs as `system://` with a warning. A `ts://` or `tailscale://` server is
-  skipped with a warning: they are unnecessary because `mesh.tailscale` resolves MagicDNS names and split-DNS suffixes
-  automatically from the node's effective DNS snapshot. A list, such as `nameserver` or one `nameserver-policy` entry, left with no other server
-  answers REFUSED, and a `nameserver` left so drops `fallback` as well, so those names do not go to another resolver.
+- **DNS:** `dhcp://<interface>` reads the active IPv4 lease for that interface on Windows and on Linux with
+  systemd-networkd. This upstream never substitutes system DNS when no lease is available. A `ts://<name>` or
+  `tailscale://<name>` server asks the connected `mesh.tailscale` node of that name; it does not use system DNS.
+  Its name comes from `mesh.tailscale.name` (default `tailscale`). This is separate from the automatic split DNS for
+  MagicDNS and tailnet suffixes.
+  `nameserver` entries that all name a Tailscale node do not use `fallback`, even if the node is unavailable. Use an
+  independent `proxy-server-nameserver` for the node's control and relay lookups when using only Tailscale nameservers.
 - **Accepted without effect:** `inbound-tfo` (a non-empty value is noted at `info`), and `certificate`, `private-key`,
   `client-auth-type`, `client-auth-cert` and `ech-key` of the top-level `tls`, which mihomo uses for
   `external-controller-tls` (noted at `info`). The certificates in `tls.custom-certificates` are applied.

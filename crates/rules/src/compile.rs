@@ -433,10 +433,9 @@ fn node_for_cond(
         }
         Cond::GeoIp(country) | Cond::SrcGeoIp(country) => {
             ip_view(cx, src, resolves);
-            let (negate, country) = match country.strip_prefix('!') {
-                Some(rest) => (true, rest),
-                None => (false, &**country),
-            };
+            let (negate, country) = country
+                .strip_prefix('!')
+                .map_or_else(|| (false, &**country), |rest| (true, rest));
             Node::GeoIp {
                 country: cx.geo().country(country).map_err(|err| loc.geo(err))?,
                 negate,
@@ -493,6 +492,7 @@ fn node_for_cond(
         Cond::ProcessPathWildcard(p) => process(cx, false, wildcard(p)),
         Cond::Network(NetworkKind::Tcp) => Node::Network(Network::Tcp),
         Cond::Network(NetworkKind::Udp) => Node::Network(Network::Udp),
+        Cond::Protocol(protocol) => Node::Protocol(*protocol),
         Cond::Uid(ranges) => {
             cx.demands.process = true;
             Node::Uid(ranges.as_slice().into())

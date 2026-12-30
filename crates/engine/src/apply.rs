@@ -196,6 +196,7 @@ fn sniffer_of(config: &SnifferConfig, rules: &dyn RuleEnv) -> Result<Dispatcher,
                     SniffProtocol::Tls => SnifferKind::Tls,
                     SniffProtocol::Http => SnifferKind::Http,
                     SniffProtocol::Quic => SnifferKind::Quic,
+                    SniffProtocol::Classify(protocol) => SnifferKind::Classify(protocol),
                 },
                 ports: entry
                     .ports
@@ -264,6 +265,7 @@ pub(crate) struct Applied {
     pub general: General,
     /// The directory the profile serves under `/ui/`; only a core that owns its profile has one.
     pub external_ui: Option<concord_net::file_server::ServedDir>,
+    pub controller_endpoints: external_controller::ControllerEndpoints,
     pub ntp: NtpConfig,
     pub tun: TunConfig,
     pub tun_inet4: Option<Prefix>,
@@ -568,6 +570,7 @@ pub(crate) async fn build(
         general: profile.general,
         mesh: mesh_spec,
         external_ui: None,
+        controller_endpoints: Default::default(),
         peer_ports: Default::default(),
         stop: CancellationToken::new(),
         carried,
@@ -758,6 +761,7 @@ fn user_agent(general: &General) -> String {
 }
 
 mod env;
+pub(crate) mod external_controller;
 pub(crate) mod external_ui;
 mod profile;
 use env::{dial_env, stage_mesh, tailscale_spec};

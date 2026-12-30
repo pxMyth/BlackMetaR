@@ -3,19 +3,20 @@
 mod anytls;
 mod certs;
 mod connect;
-mod flows;
+pub(crate) mod flows;
 mod front;
 #[cfg(any(test, feature = "fuzzing"))]
 pub mod fuzzing;
+mod hysteria;
 mod hysteria2;
 mod inner;
 mod jls;
 mod masque;
 mod mieru;
-mod mux;
+pub(crate) mod mux;
 mod muxcool;
 mod naive;
-mod packets;
+pub(crate) mod packets;
 mod quic;
 #[cfg(test)]
 mod quic_testing;
@@ -31,6 +32,9 @@ mod ss;
 mod trojan;
 mod trusttunnel;
 mod tuic;
+mod v2ray_quic;
+#[cfg(test)]
+mod v2ray_quic_tests;
 mod vless;
 mod vmess;
 
@@ -171,6 +175,9 @@ pub fn build(
     kind: &ListenerKind,
     env: &mut ServerEnv<'_>,
 ) -> Result<Option<Protocol>, ServerError> {
+    if v2ray_quic::is_quic(kind) {
+        return v2ray_quic::build(kind, env);
+    }
     let (kind, stream) = match kind {
         ListenerKind::Trojan(server) => {
             let front = Front::build(&server.security, &server.carriers, env)?;
@@ -238,6 +245,14 @@ pub fn build(
             return Ok(Some(quic_protocol(
                 InboundKind::Tuic,
                 tuic::Tuic::new(server, tls)?,
+            )));
+        }
+        ListenerKind::Hysteria(server) => {
+            let kept = env.kept();
+            let tls = TlsSetup::new(&server.tls, &kept.self_signed, env)?;
+            return Ok(Some(quic_protocol(
+                InboundKind::Hysteria,
+                hysteria::HysteriaService::new(server, tls)?,
             )));
         }
         ListenerKind::Hysteria2(server) => {

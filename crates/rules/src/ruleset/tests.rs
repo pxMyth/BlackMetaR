@@ -42,6 +42,158 @@ fn host_matches(set: &RuleSet, host: &str) -> bool {
     set.match_domain(host, &GeoStore::new("."))
 }
 
+fn pack_srs(version: u8, body: &[u8]) -> Vec<u8> {
+    use std::io::Write as _;
+
+    let mut encoder = flate2::write::ZlibEncoder::new(
+        vec![b'S', b'R', b'S', version],
+        flate2::Compression::default(),
+    );
+    encoder.write_all(body).unwrap();
+    encoder.finish().unwrap()
+}
+
+fn srs_domain_item(key: &[u8], out: &mut Vec<u8>) {
+    assert!(key.len() < 32);
+    let mut bitmap = 0u64;
+    for i in 0..key.len() {
+        bitmap |= 1 << (2 * i + 1);
+    }
+    bitmap |= 1 << (2 * key.len());
+    out.extend_from_slice(&[2, 0, 1]);
+    out.extend_from_slice(&(1u64 << key.len()).to_be_bytes());
+    out.push(1);
+    out.extend_from_slice(&bitmap.to_be_bytes());
+    out.push(key.len() as u8);
+    out.extend_from_slice(key);
+}
+
+fn srs_ip_item(out: &mut Vec<u8>) {
+    out.extend_from_slice(&[6, 1]);
+    out.extend_from_slice(&2u64.to_be_bytes());
+    out.extend_from_slice(&[4, 192, 0, 2, 1, 4, 192, 0, 2, 3]);
+    for ip in ["2001:db8::", "2001:db8::ff"] {
+        out.push(16);
+        out.extend_from_slice(&ip.parse::<std::net::Ipv6Addr>().unwrap().octets());
+    }
+}
+
+#[test]
+fn native_srs_preserves_domain_suffixes_and_ipv4_ipv6_ranges() {
+    use concord_common::budget::DEFAULT_MRS_INFLATE_LIMIT as LIMIT;
+
+    for version in 1..=5 {
+        // Wire fixtures follow sing-box v1.14.12 srs.Write, including both suffix sentinels.
+        let mut body = vec![3 + u8::from(version == 1), 0];
+        srs_domain_item(b"tset.tcaxe", &mut body);
+        srs_ip_item(&mut body);
+        body.extend_from_slice(&[0xff, 0, 0]);
+        if version == 1 {
+            srs_domain_item(b"tset.xiffus", &mut body);
+            body.extend_from_slice(&[0xff, 0, 0]);
+            srs_domain_item(b"tset.xiffus.\r", &mut body);
+        } else {
+            srs_domain_item(b"tset.xiffus\n", &mut body);
+        }
+        body.extend_from_slice(&[0xff, 0, 0]);
+        srs_domain_item(b"tset.dlihc.\r", &mut body);
+        body.extend_from_slice(&[0xff, 0]);
+        let source = pack_srs(version, &body);
+        let set = RuleSet::parse_provider(None, None, &source, &env(), LIMIT)
+            .unwrap()
+            .set;
+        assert_eq!(set.format(), Some(Format::Srs));
+        assert_eq!(set.behavior(), Behavior::Classical);
+        assert_eq!(set.count(), usize::from(body[0]));
+        assert_eq!(
+            inspect_rule_set(&source, false),
+            Ok(SetInfo {
+                behavior: Behavior::Classical,
+                format: Format::Srs
+            })
+        );
+        for host in [
+            "EXACT.test.",
+            "suffix.test",
+            "x.suffix.test",
+            "x.child.test",
+        ] {
+            assert!(host_matches(&set, host), "v{version} {host}");
+        }
+        for host in [
+            "x.exact.test",
+            "badsuffix.test",
+            "child.test",
+            "notchild.test",
+        ] {
+            assert!(!host_matches(&set, host), "v{version} {host}");
+        }
+        for ip in ["192.0.2.1", "192.0.2.3", "2001:db8::ff"] {
+            assert!(
+                set.match_ip(ip.parse().unwrap(), &GeoStore::new(".")),
+                "{ip}"
+            );
+        }
+        for ip in ["192.0.2.4", "2001:db8::100", "::ffff:192.0.2.1"] {
+            assert!(
+                !set.match_ip(ip.parse().unwrap(), &GeoStore::new(".")),
+                "{ip}"
+            );
+        }
+        assert!(
+            RuleSet::parse_provider(
+                Some(Behavior::Domain),
+                Some(Format::Srs),
+                &source,
+                &env(),
+                LIMIT
+            )
+            .is_err()
+        );
+        assert!(RuleSet::parse_provider(None, Some(Format::Text), &source, &env(), LIMIT).is_err());
+        assert!(set.to_compiled(LIMIT).is_none());
+    }
+}
+
+#[test]
+fn srs_refuses_the_whole_file_when_conditions_or_container_are_unsupported() {
+    let env = env();
+    let parse = |source: &[u8], limit| RuleSet::parse_provider(None, None, source, &env, limit);
+    let mut valid = vec![1, 0];
+    srs_ip_item(&mut valid);
+    valid.extend_from_slice(&[0xff, 0]);
+    let file = pack_srs(5, &valid);
+    assert!(parse(&file, valid.len() as u64).is_ok());
+    assert!(matches!(
+        parse(&file, valid.len() as u64 - 1),
+        Err(RuleSetError::Srs(FormatError::Budget(_)))
+    ));
+    assert!(parse(&file[..file.len() - 1], 1024).is_err());
+    let mut extra = file.clone();
+    extra.push(0);
+    assert!(parse(&extra, 1024).is_err());
+    let mut bad_checksum = file;
+    *bad_checksum.last_mut().unwrap() ^= 1;
+    assert!(parse(&bad_checksum, 1024).is_err());
+    assert!(parse(&pack_srs(6, &valid), 1024).is_err());
+
+    *valid.last_mut().unwrap() = 1;
+    assert!(parse(&pack_srs(5, &valid), 1024).is_err());
+    *valid.last_mut().unwrap() = 0;
+    assert!(parse(&pack_srs(5, &[valid.as_slice(), &[0]].concat()), 1024).is_err());
+    valid[0] = 2;
+    for unsupported in [[0, 5, 0xff, 0], [0, 23, 0xff, 0], [1, 0, 0, 0]] {
+        let raw = [valid.as_slice(), &unsupported].concat();
+        assert!(parse(&pack_srs(5, &raw), 1024).is_err());
+    }
+    let empty = pack_srs(5, &[0]);
+    assert_eq!(inspect_rule_set(&empty, false), Err(CompileSetError::Empty));
+    assert!(inspect_rule_set(&empty, true).is_ok());
+    for plain in [b"SRS.example\n".as_slice(), b"SRS\n"] {
+        assert_eq!(parse(plain, 1024).unwrap().set.format(), Some(Format::Text));
+    }
+}
+
 #[test]
 fn dump_groups_exact_and_suffix_entries() {
     let cases: [DumpCase<'_>; 6] = [

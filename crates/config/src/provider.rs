@@ -11,6 +11,10 @@ use crate::net::parse_unsigned_ranges;
 use crate::report::LoadReport;
 use crate::{share_link, yaml};
 
+mod override_expr;
+
+use override_expr::OverrideExpressions;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HttpSource {
     pub url: String,
@@ -66,8 +70,7 @@ impl Eq for NameRewrite {}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OverrideDef {
-    /// `override-expr` is set, which nothing here evaluates.
-    pub has_expressions: bool,
+    pub(crate) expressions: OverrideExpressions,
     pub tfo: Option<bool>,
     pub mptcp: Option<bool>,
     pub udp: Option<bool>,
@@ -154,6 +157,7 @@ pub enum RuleFormat {
     Yaml,
     Text,
     Mrs,
+    Srs,
     /// Surge's DOMAIN-SET, text in which `.example.com` covers `example.com` too; Concord's own.
     DomainSet,
 }
@@ -164,6 +168,7 @@ impl RuleFormat {
             RuleFormat::Yaml => "yaml",
             RuleFormat::Text => "text",
             RuleFormat::Mrs => "mrs",
+            RuleFormat::Srs => "srs",
             RuleFormat::DomainSet => "domain-set",
         }
     }
@@ -186,6 +191,8 @@ pub struct RuleProviderDef {
     pub interval: u32,
     /// `payload` of a file or http provider: its rules until a load succeeds.
     pub fallback: Vec<String>,
+    /// Entry to read from `BundleMRS.7z` when the path or cache is unavailable.
+    pub path_in_bundle: Option<String>,
     /// A MITM module brought it, under a name made up for it.
     pub from_module: bool,
     pub raw: Map,
@@ -210,7 +217,7 @@ fn parse_override(f: &mut Fields<'_>) -> Result<OverrideDef> {
         return Ok(OverrideDef::default());
     };
     let mut def = OverrideDef {
-        has_expressions: o.has("override-expr"),
+        expressions: OverrideExpressions::parse(o.raw("override-expr"))?,
         tfo: o.opt_bool("tfo")?,
         mptcp: o.opt_bool("mptcp")?,
         udp: o.opt_bool("udp")?,
@@ -369,7 +376,10 @@ impl ProxyProviderDef {
         // A mapping's latest selection stays in `proxies`, where later segments match and
         // rewrite it; only a second selection needs the first as a copy.
         let mut slots = vec![None; proxies.len()];
-        let mut name_bytes = ByteBudget::new(self.limit().min(max_slice_bytes()));
+        let limit = self.limit().min(max_slice_bytes());
+        let mut name_bytes = ByteBudget::new(limit);
+        let mut expression_growth = ByteBudget::new(limit);
+        let mut expression_work = ByteBudget::new(limit);
         for part in self.filters.include.1.parts() {
             for (mapping, slot) in proxies.iter_mut().zip(&mut slots) {
                 if let Some(mut types) = excluded_types.clone()
@@ -401,6 +411,10 @@ impl ProxyProviderDef {
                     );
                 }
                 self.apply_override(mapping, &mut name_bytes)?;
+                self.override_
+                    .expressions
+                    .apply(mapping, &mut expression_growth, &mut expression_work)
+                    .map_err(|err| err.prefixed(&format!("proxy {}: ", out.len() - 1)))?;
             }
         }
         for (mapping, slot) in proxies.into_iter().zip(slots) {
@@ -498,7 +512,10 @@ fn read_rule_provider(name: &str, map: Map, report: &mut LoadReport) -> Result<R
     let behavior_text = f.string("behavior")?;
     let format_text = f.string("format")?;
     let interval = f.u32("interval")?;
-    let bundled = !f.string("path-in-bundle")?.is_empty();
+    let bundled = {
+        let path = f.string("path-in-bundle")?;
+        (!path.is_empty()).then_some(path)
+    };
     let behavior = match behavior_text.as_str() {
         "" => None,
         "domain" => Some(RuleBehavior::Domain),
@@ -516,6 +533,7 @@ fn read_rule_provider(name: &str, map: Map, report: &mut LoadReport) -> Result<R
         "yaml" => Some(RuleFormat::Yaml),
         "text" => Some(RuleFormat::Text),
         "mrs" => Some(RuleFormat::Mrs),
+        "srs" => Some(RuleFormat::Srs),
         "domain-set" if matches!(behavior, None | Some(RuleBehavior::Domain)) => {
             Some(RuleFormat::DomainSet)
         }
@@ -536,6 +554,11 @@ fn read_rule_provider(name: &str, map: Map, report: &mut LoadReport) -> Result<R
             path: f.string("path")?,
         },
         "http" => RuleSource::Http(http_source(&mut f)?),
+        "inline" if format == Some(RuleFormat::Srs) => {
+            return Err(ConfigError::new(
+                "the srs format needs a file or http provider",
+            ));
+        }
         "inline" => RuleSource::Inline {
             payload: f.strings("payload")?,
         },
@@ -552,13 +575,11 @@ fn read_rule_provider(name: &str, map: Map, report: &mut LoadReport) -> Result<R
     f.note_unknown(http_key);
     report.report_ignored(&format!("rule-providers.{name}."), &f.take_ignored());
     f.finish()?;
-    if bundled && !matches!(source, RuleSource::Inline { .. }) {
-        report.info(
-            "not_applied",
-            format!("rule-providers.{name}.path-in-bundle"),
-            "BundleMRS.7z is not read by this core; the provider loads from its path or url",
-        );
-    }
+    let path_in_bundle = if matches!(source, RuleSource::Inline { .. }) {
+        None
+    } else {
+        bundled
+    };
     Ok(RuleProviderDef {
         name: name.to_string(),
         source,
@@ -566,6 +587,7 @@ fn read_rule_provider(name: &str, map: Map, report: &mut LoadReport) -> Result<R
         format,
         interval,
         fallback,
+        path_in_bundle,
         from_module: false,
         raw: map,
     })
@@ -989,6 +1011,28 @@ mod tests {
         let selected = prefixed.select_proxies(vec![proxy]).unwrap();
         assert_eq!(selected[0]["name"], "b-a");
         assert_eq!(selected[1]["name"], "b-b-a");
+    }
+
+    #[test]
+    fn native_srs_format_requires_an_external_rule_provider() {
+        for (kind, source) in [
+            ("file", "sample.srs"),
+            ("http", "https://example.test/sample.srs"),
+        ] {
+            let mut config = map(json!({"type": kind, "format": "srs"}));
+            let key = if kind == "file" { "path" } else { "url" };
+            config.insert(key.into(), json!(source));
+            let provider = read_rule_provider("s", config).unwrap();
+            assert_eq!(provider.format, Some(RuleFormat::Srs));
+            assert_eq!(provider.format.map(RuleFormat::name), Some("srs"));
+        }
+        assert!(
+            read_rule_provider(
+                "s",
+                map(json!({"type": "inline", "format": "srs", "payload": ["example.test"]})),
+            )
+            .is_err()
+        );
     }
 
     #[test]

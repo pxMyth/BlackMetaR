@@ -50,6 +50,7 @@ pub struct ControllerSettings {
     pub cors: ControllerCors,
     /// The directory served under `/ui/`; only a profile the core owns sets it.
     pub external_ui: Option<concord_engine::ServedDir>,
+    pub endpoints: concord_engine::ControllerEndpoints,
 }
 
 pub struct Control {
@@ -105,6 +106,13 @@ impl Control {
         self.controller.subscribe()
     }
 
+    pub fn decode_controller_dns_query(text: &str) -> Option<Vec<u8>> {
+        use base64::Engine as _;
+        base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(text)
+            .ok()
+    }
+
     /// A host owns the profile, the selections and TUN; a dashboard may change
     /// what it can sync back, and the host learns of it from `events.watch`.
     pub fn host_owned(&self) -> bool {
@@ -120,7 +128,8 @@ impl Control {
     }
 
     fn set_external_controller(&self, next: ControllerSettings) {
-        self.engine.set_rule_stats_enabled(!next.address.is_empty());
+        self.engine
+            .set_rule_stats_enabled(!next.address.is_empty() || next.endpoints.listens());
         self.controller.send_if_modified(|current| {
             if *current == next {
                 return false;

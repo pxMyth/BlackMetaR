@@ -109,6 +109,11 @@
 | `proxy::hysteria::DEFAULT_HOP_SECS` | 10 | B | Port-hop interval 10 s: mihomo `adapter/outbound/hysteria.go:40` (`DefaultHopInterval = 10`), applied at `:198-199`. |
 | `proxy::hysteria::KEEP_ALIVE` | 10 s | B | QUIC keepalive 10 s: mihomo `adapter/outbound/hysteria.go:188` (`KeepAlivePeriod: 10 * time.Second`). |
 | `proxy::hysteria::PROTOCOL_TIMEOUT` | 10 s | B | Handshake/control stream timeout 10 s: mihomo `transport/hysteria/core/protocol.go:13` (`protocolTimeout = 10 * time.Second`), used at `core/client.go:81`. |
+| `proxy::hysteria::inbound::MAX_IDLE` | `concord_quic::MAX_IDLE` | B | Reuses the QUIC idle timeout: mihomo leaves it unset in `adapter/outbound/hysteria.go`, so quic-go's default of 30 s applies (`internal/protocol/params.go:100`). |
+| `proxy::hysteria::inbound::KEEP_ALIVE` | 10 s | B | Matches the v1 client QUIC keepalive in mihomo `adapter/outbound/hysteria.go:188`. |
+| `proxy::hysteria::inbound::DATAGRAM_FRAME` | 16383 | B | quic-go `internal/wire/datagram_frame.go:14`, the advertised DATAGRAM frame limit. |
+| `proxy::hysteria::inbound::DEFAULT_STREAM_WINDOW` | 8388608 | B | Analogue: sing-quic `hysteria2/protocol.go:8` defaults each stream's receive window to 8 MiB. |
+| `proxy::hysteria::inbound::DEFAULT_CONN_WINDOW` | 20971520 | B | Analogue: sing-quic `hysteria2/protocol.go:9` uses 2.5 times the stream receive window. |
 | `proxy::hysteria::QUIC_STREAM_WINDOW` | 6291456 | B | Steady-state stream receive-window ceiling 6 MiB when only recv-window is set: mihomo leaves MaxStreamReceiveWindow 0 so quic-go auto-tunes from 2 MiB up to `DefaultMaxReceiveStreamFlowControlWindow = 6 * (1 << 20)` (`internal/protocol/params.go:25,31`, `flow_controller_base.go:55-75`); Quinn has no receive-window auto-tuning (`vendor/quinn-proto/src/connection/streams/state.rs:176-183`), so Concord adopts that max ceiling (see Deviations To Resolve, "QUIC receive-window auto-tuning"). |
 | `proxy::masque::config::DATAGRAM_FRAME` | 16383 | B | mihomo's MASQUE client enables datagrams on quic-go (`adapter/outbound/masque.go:210-211`), which advertises MaxDatagramSize = 16383 as max_datagram_frame_size (metacubex/quic-go `2548683b76f4` `internal/wire/datagram_frame.go:14`); same value. |
 | `proxy::masque::config::INITIAL_PACKET_SIZE` | 1242 | B | mihomo MASQUE InitialPacketSize: 1242 (`adapter/outbound/masque.go:212`); same value. |

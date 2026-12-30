@@ -159,6 +159,32 @@ impl Client for NodeClient {
     }
 }
 
+pub(crate) struct TailscaleClient {
+    pub node: String,
+    pub mesh: Option<Arc<dyn concord_common::mesh::MeshClaims>>,
+}
+
+#[async_trait]
+impl Client for TailscaleClient {
+    async fn exchange(&self, req: &Message, cx: Cx) -> io::Result<Message> {
+        let mesh = self.mesh.as_ref().ok_or(io::ErrorKind::NotConnected)?;
+        let query = encode(req)?;
+        let reply = by_deadline(cx, mesh.answer_explicit_tailscale(&self.node, &query)).await?;
+        let answer = decode(&reply)?;
+        if answer.metadata.id != req.metadata.id || !is_answer_to(req, &answer) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid Tailscale DNS reply",
+            ));
+        }
+        Ok(answer)
+    }
+
+    fn address(&self) -> String {
+        format!("tailscale://{}", self.node)
+    }
+}
+
 pub(crate) struct RcodeClient {
     rcode: hickory_proto::op::ResponseCode,
     address: String,

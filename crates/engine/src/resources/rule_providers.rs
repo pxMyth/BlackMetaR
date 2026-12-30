@@ -12,7 +12,7 @@ use concord_common::sync::lock;
 use concord_common::{
     CoreEvent, EventSink, Fetch, Refresh, ResourceKind, ResourcePhase, ResourceUpdate, first_load,
 };
-use concord_config::provider::{HttpSource, RuleProviderDef, RuleSource};
+use concord_config::provider::{HttpSource, RuleFormat, RuleProviderDef, RuleSource};
 use concord_download::{FetchRequest, Fetcher, digest_open_stream};
 use concord_group::{
     CacheGate, CacheGuard, Claim, PROVIDER_TIMEOUT, Payload, Response, Revalidation, VehicleType,
@@ -28,6 +28,8 @@ use tokio_util::task::TaskTracker;
 
 use super::geo::{GEO_REPARSES, GeoUpdater};
 use super::rule_cache;
+mod local;
+mod seven_zip;
 use crate::error::{ResourceError, RuleLoadError};
 use crate::route::RouteCounters;
 
@@ -63,6 +65,7 @@ pub(crate) struct RuleProvider {
     pub def: RuleProviderDef,
     pub handle: Arc<RuleSetHandle>,
     path: Option<PathBuf>,
+    bundle_path: Option<String>,
     loaded: Mutex<Loaded>,
     updating: Arc<AtomicBool>,
     /// How many updates in a row have failed.
@@ -148,7 +151,7 @@ impl RuleProvider {
         self.size_limit().unwrap_or(DEFAULT_RESOURCE_LIMIT)
     }
 
-    fn mrs_inflate_limit(&self) -> u64 {
+    fn inflate_limit(&self) -> u64 {
         self.size_limit().unwrap_or(DEFAULT_MRS_INFLATE_LIMIT)
     }
 }
@@ -185,6 +188,18 @@ impl RuleProviders {
             let handle = store.declare(&def.name, def.behavior);
             let confine =
                 |path: &str| confine_source(&home, path).map_err(RuleLoadError::path(&def, path));
+            let bundle_path = if matches!(def.source, RuleSource::Inline { .. }) {
+                None
+            } else {
+                def.path_in_bundle
+                    .as_deref()
+                    .map(seven_zip::normalize_entry_path)
+                    .transpose()
+                    .map_err(|err| {
+                        std::io::Error::new(std::io::ErrorKind::InvalidInput, err.to_string())
+                    })
+                    .map_err(RuleLoadError::from_io)?
+            };
             let path = match &def.source {
                 RuleSource::File { path } => Some(confine(path)?),
                 RuleSource::Http(http) => {
@@ -208,6 +223,7 @@ impl RuleProviders {
                 def,
                 handle,
                 path,
+                bundle_path,
                 loaded: Mutex::new(Loaded::NotYet),
                 updating: Arc::default(),
                 failures: AtomicU32::new(0),
@@ -256,6 +272,7 @@ impl RuleProviders {
             if let Some(old) = by_name.get(def.name.as_str())
                 && (&old.def.source, old.def.behavior, old.def.format)
                     == (&def.source, def.behavior, def.format)
+                && old.bundle_path == provider.bundle_path
             {
                 let published = old.gate.try_lock();
                 if provider.handle.take_from(&old.handle)
@@ -332,17 +349,19 @@ impl RuleProviders {
         let behavior = provider.def.behavior;
         let format = provider.def.format;
         let read_limit = provider.limit();
-        let mrs_limit = provider.mrs_inflate_limit();
+        let inflate_limit = provider.inflate_limit();
         let (env, home) = (self.env.clone(), self.home.clone());
         tokio::task::spawn_blocking(move || {
             source
                 .with_bytes(read_limit, |bytes| {
-                    let cached = compiled
-                        .as_deref()
-                        .and_then(|name| rule_cache::load(&home, name, format, bytes, mrs_limit));
+                    let cached = compiled.as_deref().and_then(|name| {
+                        rule_cache::load(&home, name, format, bytes, inflate_limit)
+                    });
                     match cached {
                         Some(parsed) => Ok(parsed),
-                        None => RuleSet::parse_provider(behavior, format, bytes, &env, mrs_limit),
+                        None => {
+                            RuleSet::parse_provider(behavior, format, bytes, &env, inflate_limit)
+                        }
                     }
                 })
                 .map_err(RuleLoadError::from_io)?
@@ -357,7 +376,7 @@ impl RuleProviders {
         let replaced = std::mem::replace(&mut *lock(&provider.compiled), name.clone());
         let unused = replaced.filter(|old| !self.kept_files().any(|name| &name == old));
         let (home, set) = (self.home.clone(), provider.handle.load().clone());
-        let limit = provider.mrs_inflate_limit();
+        let limit = provider.inflate_limit();
         tokio::task::spawn_blocking(move || {
             if let Some(name) = name {
                 rule_cache::store(&home, &name, &set, limit);
@@ -369,6 +388,9 @@ impl RuleProviders {
     }
 
     fn compiled_name(&self, provider: &RuleProvider, digest: &[u8; 32]) -> Option<String> {
+        if provider.def.format == Some(RuleFormat::Srs) {
+            return None;
+        }
         rule_cache::file_name(&provider.def, digest).filter(|name| !self.keep.contains(name))
     }
 
@@ -422,19 +444,6 @@ impl RuleProviders {
         };
         *gate = Some(digest);
         Ok(refresh)
-    }
-
-    async fn read_local(
-        &self,
-        provider: &RuleProvider,
-        path: &Path,
-    ) -> Result<(Payload, Option<SystemTime>), RuleLoadError> {
-        let (home, limit, path) = (self.home.clone(), provider.limit(), path.to_path_buf());
-        let (bytes, modified) =
-            tokio::task::spawn_blocking(move || home.read_bounded_with_mtime(path, limit))
-                .await?
-                .map_err(RuleLoadError::from_io)?;
-        Ok((Payload::Read(bytes), modified))
     }
 
     /// `Some` when the carried contents stay, true if they are due for an update.
@@ -497,16 +506,29 @@ impl RuleProviders {
         } else {
             None
         };
+        let mut local_err = None;
         if let Some(path) = provider.path.as_deref() {
             match self.load_cache(provider, path, fallback).await {
                 Ok(stale) => return Ok(stale),
                 Err(err) => {
                     warn_unusable_cache(&provider.def.name, path, &err);
-                    if matches!(provider.def.source, RuleSource::File { .. }) {
-                        return Err(err);
-                    }
+                    local_err = Some(err);
                 }
             }
+        }
+        if let Some(bundle) = provider.bundle_path.clone()
+            && let Some(refresh) = self.try_bundle(provider, Some(&bundle)).await?
+        {
+            return Ok(refresh == Refresh::Updated
+                && is_stale(
+                    provider.updated_at(),
+                    Duration::from_secs(u64::from(provider.def.interval)),
+                ));
+        }
+        if matches!(provider.def.source, RuleSource::File { .. })
+            && let Some(err) = local_err
+        {
+            return Err(err);
         }
         let (RuleSource::Http(http), Some(path)) = (&provider.def.source, &provider.path) else {
             return Err(ResourceError::Other("no path".to_string()).into());
@@ -541,8 +563,18 @@ impl RuleProviders {
         }
         let gate = provider.gate.clone().lock_owned().await;
         async {
-            let (body, _) = self.read_local(provider, path).await?;
-            self.load(provider, gate, body, None).await
+            match self.read_local(provider, path).await {
+                Ok((body, _)) => self.load(provider, gate, body, None).await,
+                Err(err) => {
+                    if let Some(bundle) = provider.bundle_path.clone()
+                        && let Some(refresh) =
+                            self.try_bundle_locked(provider, &bundle, gate).await?
+                    {
+                        return Ok(refresh);
+                    }
+                    Err(err)
+                }
+            }
         }
         .await
         .map_err(load_error)
@@ -865,6 +897,7 @@ mod tests {
                 path: "r.txt".to_string(),
             },
             fallback: vec!["127.0.0.1/32".to_string()],
+            path_in_bundle: None,
             from_module: false,
             raw: Default::default(),
         }];
@@ -924,6 +957,7 @@ mod tests {
                 path: "rules/p.mrs".into(),
             },
             fallback: Vec::new(),
+            path_in_bundle: None,
             from_module: false,
             raw: Default::default(),
         }];
@@ -944,6 +978,126 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(std::fs::read(&target).unwrap(), b"kept");
+    }
+
+    #[tokio::test]
+    async fn unsupported_srs_update_keeps_live_rules_and_disk() {
+        use std::io::Write as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("p.srs");
+        let sink: Arc<dyn EventSink> = Arc::new(concord_common::NullSink);
+        let route = Arc::new(RouteCounters::new(sink.clone(), Default::default()));
+        let geo_store = Arc::new(GeoStore::new(dir.path()));
+        let geo = GeoUpdater::new(
+            geo_store.clone(),
+            sink.clone(),
+            route.clone(),
+            TaskTracker::new(),
+        );
+        let providers = RuleProviders::new(
+            vec![RuleProviderDef {
+                name: "p".into(),
+                behavior: Some(RuleBehavior::IpCidr),
+                format: Some(RuleFormat::Srs),
+                interval: 0,
+                source: RuleSource::File {
+                    path: "p.srs".into(),
+                },
+                fallback: Vec::new(),
+                path_in_bundle: None,
+                from_module: false,
+                raw: Default::default(),
+            }],
+            &Arc::new(RuleSetStore::default()),
+            &geo,
+            Arc::new(HomeDir::new(dir.path())),
+            Arc::new(NoFetch),
+            sink,
+            route,
+        )
+        .unwrap();
+        let provider = providers.get("p").unwrap();
+        let pack = |extra| {
+            let mut body = vec![1, 0, 6, 1];
+            body.extend_from_slice(&1u64.to_be_bytes());
+            body.extend_from_slice(&[4, 192, 0, 2, 0, 4, 192, 0, 2, 255]);
+            if extra {
+                body.extend_from_slice(&[9, 1, 1, 187]); // port 443
+            }
+            body.extend_from_slice(&[0xff, 0]);
+            let mut encoder = flate2::write::ZlibEncoder::new(
+                b"SRS\x05".to_vec(),
+                flate2::Compression::default(),
+            );
+            encoder.write_all(&body).unwrap();
+            encoder.finish().unwrap()
+        };
+        let original = pack(false);
+        providers
+            .side_load(provider, original.clone())
+            .await
+            .unwrap();
+        let set = provider.handle.load();
+        assert_eq!(set.format(), Some(RuleFormat::Srs));
+        assert!(set.match_ip("192.0.2.1".parse().unwrap(), &geo_store));
+
+        let err = providers.side_load(provider, pack(true)).await.unwrap_err();
+        assert!(err.to_string().contains("unsupported rule item 9"));
+        assert_eq!(std::fs::read(&target).unwrap(), original);
+        assert!(Arc::ptr_eq(&*set, &*provider.handle.load()));
+    }
+
+    #[tokio::test]
+    async fn a_missing_local_rule_provider_loads_from_bundle() {
+        use concord_config::provider::HttpSource;
+        let dir = tempfile::tempdir().unwrap();
+        let source = b"bundle.example\n";
+        let chunk = sevenz_rust2::ArchiveEntry::new_file("geo/cn.mrs");
+        let mut writer =
+            sevenz_rust2::ArchiveWriter::create(dir.path().join("BundleMRS.7z")).unwrap();
+        writer
+            .push_archive_entry(chunk, Some(source.as_slice()))
+            .unwrap();
+        writer.finish().unwrap();
+        let sink: Arc<dyn EventSink> = Arc::new(concord_common::NullSink);
+        let route = Arc::new(RouteCounters::new(sink.clone(), Default::default()));
+        let geo_store = Arc::new(GeoStore::new(dir.path()));
+        let geo = GeoUpdater::new(
+            geo_store.clone(),
+            sink.clone(),
+            route.clone(),
+            TaskTracker::new(),
+        );
+        let providers = RuleProviders::new(
+            vec![RuleProviderDef {
+                name: "p".into(),
+                behavior: Some(RuleBehavior::Domain),
+                format: Some(RuleFormat::Text),
+                interval: 0,
+                source: RuleSource::Http(HttpSource {
+                    url: "http://rules.test/p.txt".into(),
+                    path: "rules/p.txt".into(),
+                    proxy: String::new(),
+                    header: Default::default(),
+                    size_limit: 0,
+                }),
+                fallback: Vec::new(),
+                path_in_bundle: Some("geo/cn.mrs".into()),
+                from_module: false,
+                raw: Default::default(),
+            }],
+            &Arc::new(RuleSetStore::default()),
+            &geo,
+            Arc::new(HomeDir::new(dir.path())),
+            Arc::new(NoFetch),
+            sink,
+            route,
+        )
+        .unwrap();
+        let provider = providers.get("p").unwrap();
+        providers.initial(provider).await.unwrap();
+        assert!(provider.handle.match_domain("bundle.example", &geo_store));
     }
 
     #[tokio::test]
@@ -995,6 +1149,7 @@ mod tests {
                 size_limit: 0,
             }),
             fallback: Vec::new(),
+            path_in_bundle: None,
             from_module: false,
             raw: Default::default(),
         }];
@@ -1211,6 +1366,7 @@ mod tests {
                     path: "rules/p.txt".into(),
                 },
                 fallback: Vec::new(),
+                path_in_bundle: None,
                 from_module: false,
                 raw: Default::default(),
             }];
@@ -1447,6 +1603,7 @@ mod tests {
                 size_limit: 0,
             }),
             fallback: Vec::new(),
+            path_in_bundle: None,
             from_module: false,
             raw: Default::default(),
         }];
@@ -1565,6 +1722,7 @@ mod tests {
                     interval: 0,
                     source: RuleSource::File { path: rel.into() },
                     fallback: Vec::new(),
+                    path_in_bundle: None,
                     from_module: false,
                     raw: Default::default(),
                 }];
@@ -1645,6 +1803,7 @@ mod tests {
                 size_limit: 0,
             }),
             fallback: vec!["GEOIP,CN".into(), "DOMAIN,fallback.example".into()],
+            path_in_bundle: None,
             from_module: false,
             raw: Default::default(),
         }];
@@ -1742,6 +1901,7 @@ mod tests {
                         path: "rules/rp.txt".to_string(),
                     },
                     fallback: Vec::new(),
+                    path_in_bundle: None,
                     from_module: false,
                     raw: Default::default(),
                 }];
@@ -1883,6 +2043,7 @@ mod tests {
                 interval: 3600,
                 source,
                 fallback: vec!["DOMAIN,fallback.example".to_string()],
+                path_in_bundle: None,
                 from_module: false,
                 raw: Default::default(),
             }];
@@ -1945,6 +2106,7 @@ mod tests {
                 path: "rules/rp.txt".to_string(),
             },
             fallback: Vec::new(),
+            path_in_bundle: None,
             from_module: false,
             raw: Default::default(),
         }];

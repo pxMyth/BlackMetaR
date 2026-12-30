@@ -1,9 +1,12 @@
+use std::fmt::Display;
+use std::ops::RangeInclusive;
+
 use serde_json::Value;
 
 use crate::Map;
 use crate::error::{ConfigError, Result};
 use crate::keys::{self, Tier};
-use crate::lenient::{Fields, MihomoType};
+use crate::lenient::{Fields, MihomoType, parse_int_base0};
 use crate::net::{IpCidr, parse_cidr};
 use crate::raw::{RawConfig, asks_for_something};
 use crate::report::{Cause, IGNORED, Kind, LoadReport, Notice, Platform};
@@ -16,6 +19,8 @@ pub struct TunConfig {
     pub auto_route: bool,
     pub auto_detect_interface: bool,
     pub dns_hijack: Vec<String>,
+    /// `None` uses the default address; an explicit empty list disables the TUN's IPv6 address.
+    pub inet6_address: Option<Vec<IpCidr>>,
     pub route_address: Vec<IpCidr>,
     pub route_exclude_address: Vec<IpCidr>,
     pub strict_route: bool,
@@ -30,9 +35,13 @@ pub struct TunConfig {
     pub include_mac_address: Vec<[u8; 6]>,
     pub exclude_mac_address: Vec<[u8; 6]>,
     pub include_uid: Vec<u32>,
+    pub include_uid_range: Vec<(u32, u32)>,
     pub exclude_uid: Vec<u32>,
+    pub exclude_uid_range: Vec<(u32, u32)>,
     pub exclude_src_port: Vec<u16>,
+    pub exclude_src_port_range: Vec<(u16, u16)>,
     pub exclude_dst_port: Vec<u16>,
+    pub exclude_dst_port_range: Vec<(u16, u16)>,
     pub auto_redirect: bool,
     /// Zero marks and a zero rule index ask for the defaults.
     pub auto_redirect_input_mark: u32,
@@ -221,6 +230,129 @@ fn narrow<T: TryFrom<i128>>(values: Vec<i128>) -> Vec<T> {
         .collect()
 }
 
+fn range_bound<T: TryFrom<i128>>(text: &str) -> Option<T> {
+    if !text.as_bytes().first().is_some_and(u8::is_ascii_digit) || text.contains(['+', '-']) {
+        return None;
+    }
+    // Go's base-0 syntax also allows an underscore directly after the radix prefix.
+    let normalized;
+    let text = match text.as_bytes() {
+        [b'0', b'_', _, ..] | [b'0', b'x' | b'X' | b'o' | b'O' | b'b' | b'B', b'_', _, ..] => {
+            normalized = text.replacen('_', "", 1);
+            normalized.as_str()
+        }
+        _ => text,
+    };
+    T::try_from(parse_int_base0(text)?).ok()
+}
+
+// Device-mode redirect and its fallback still use Linux policy rules.
+const UID_BOUNDS: RangeInclusive<u32> = 0..=u32::MAX - 1;
+const PORT_BOUNDS: RangeInclusive<u16> = 1..=u16::MAX - 1;
+
+fn id_ranges<T: TryFrom<i128> + Ord + Display>(
+    value: &Value,
+    key: &str,
+    supported: RangeInclusive<T>,
+) -> Result<Vec<(T, T)>> {
+    let values = value
+        .as_array()
+        .ok_or_else(|| ConfigError::new(format!("tun.{key} must be a list of start:end ranges")))?;
+    values
+        .iter()
+        .enumerate()
+        .map(|(index, item)| {
+            let path = format!("tun.{key}[{index}]");
+            let (start, end) = item
+                .as_str()
+                .and_then(|text| text.split_once(':'))
+                .ok_or_else(|| ConfigError::new(format!("{path} must be a start:end range")))?;
+            let min = supported.start();
+            let max = supported.end();
+            let parse = |bound, name| {
+                range_bound::<T>(bound)
+                    .filter(|n| supported.contains(n))
+                    .ok_or_else(|| {
+                        ConfigError::new(format!(
+                            "{path}: invalid range {name} {bound:?}, expected {min}..={max}"
+                        ))
+                    })
+            };
+            let (start, end) = (parse(start, "start")?, parse(end, "end")?);
+            if start > end {
+                return Err(ConfigError::new(format!("{path}: range start exceeds end")));
+            }
+            Ok((start, end))
+        })
+        .collect()
+}
+
+fn range_filter<T: TryFrom<i128> + Ord + Display>(
+    map: &Map,
+    key: &str,
+    platform: Platform,
+    auto_route: bool,
+    supported: RangeInclusive<T>,
+    report: &mut LoadReport,
+) -> Result<Vec<(T, T)>> {
+    let Some(value) = map.get(key).filter(|value| !value.is_null()) else {
+        return Ok(Vec::new());
+    };
+    let ranges = match id_ranges(value, key, supported) {
+        Ok(ranges) => ranges,
+        Err(err) if platform == Platform::Linux => return Err(err),
+        Err(err) => {
+            report.add(Notice::ignored_key(
+                Kind::Warn(Cause::TunInvalid),
+                format!("tun.{key}"),
+                &format!("{err}; this filter is only applied by Linux TUN auto-route"),
+            ));
+            return Ok(Vec::new());
+        }
+    };
+    if !ranges.is_empty() && (platform != Platform::Linux || !auto_route) {
+        report.add(Notice::ignored_key(
+            Kind::Info("unsupported_key"),
+            format!("tun.{key}"),
+            if platform != Platform::Linux {
+                "filter is only applied by Linux TUN auto-route"
+            } else {
+                "filter is inactive because tun.auto-route is disabled"
+            },
+        ));
+    }
+    Ok(if platform == Platform::Linux {
+        ranges
+    } else {
+        Vec::new()
+    })
+}
+
+const INET6_ADDRESS: &str = "inet6-address";
+const INET6_PATH: &str = "tun.inet6-address";
+
+fn inet6_addresses(value: &Value) -> Result<Vec<IpCidr>> {
+    if value.is_null() {
+        return Ok(Vec::new());
+    }
+    let values = value
+        .as_array()
+        .ok_or_else(|| ConfigError::new(format!("{INET6_PATH} must be a list of IPv6 prefixes")))?;
+    values
+        .iter()
+        .enumerate()
+        .map(|(index, value)| {
+            value
+                .as_str()
+                .and_then(IpCidr::parse)
+                .filter(|prefix| !prefix.is_ipv4())
+                .ok_or_else(|| {
+                    ConfigError::new(format!("{INET6_PATH}[{index}] must be an IPv6 prefix"))
+                })
+        })
+        .collect()
+}
+
 pub(crate) fn load(
     raw: &RawConfig,
     fields: TunFields,
@@ -228,6 +360,18 @@ pub(crate) fn load(
     report: &mut LoadReport,
 ) -> Result<TunConfig> {
     let (tun, unusable) = fields.build(raw.tun(), platform, report)?;
+    if tun
+        .inet6_address
+        .as_ref()
+        .is_some_and(|list| !list.is_empty())
+        && Fields::new(raw.general(), "", false).opt_bool("ipv6")? == Some(false)
+    {
+        report.add(Notice::ignored_key(
+            Kind::Info("unsupported_key"),
+            INET6_PATH,
+            "address list is inactive because ipv6 is disabled",
+        ));
+    }
     for key in &unusable {
         let (kind, text) = invalid();
         report.add(Notice::ignored_key(kind, format!("tun.{key}"), text));
@@ -239,7 +383,7 @@ pub(crate) fn load(
         if keys::TUN.of(key) == Some(Tier::T2)
             || (MAC_KEYS.contains(&key.as_str()) && !tun.filters_mac(platform))
         {
-            report.add(ignored(key, value, raw, &tun));
+            report.add(ignored(key, value, &tun));
         } else if let Some(notice) =
             redirect_key(key, value, &tun, unusable.contains(&key.as_str()))
         {
@@ -271,30 +415,19 @@ fn redirect_key(key: &str, value: &Value, tun: &TunConfig, unusable: bool) -> Op
 }
 
 /// mihomo decodes the lists before it decides whether to apply them.
-fn ignored(key: &str, value: &Value, raw: &RawConfig, tun: &TunConfig) -> Notice {
+fn ignored(key: &str, value: &Value, tun: &TunConfig) -> Notice {
     let info = Kind::Info("unsupported_key");
     let address = (Kind::Warn(Cause::TunAddress), IGNORED);
     let capture = (Kind::Warn(Cause::TunCapture), IGNORED);
     let list = |valid: fn(&Value) -> bool| value.as_array().is_some_and(|v| v.iter().all(valid));
-    let prefix = |v: &Value| v.as_str().and_then(IpCidr::parse).is_some();
     let (kind, text) = match key {
         // These move what the TUN captures too, but there the host picks the apps.
         "include-package" | "exclude-package" | "include-android-user" => (
             info,
             "key is not supported by this core and is ignored, so the TUN captures other apps than the profile says; an app that embeds the core picks the apps itself",
         ),
-        "inet6-address"
-            if raw.general().get("ipv6") != Some(&Value::Bool(false)) || !list(prefix) =>
-        {
-            address
-        }
         "loopback-address" => address,
-        "include-mac-address"
-        | "exclude-mac-address"
-        | "include-uid-range"
-        | "exclude-uid-range"
-        | "exclude-src-port-range"
-        | "exclude-dst-port-range" => {
+        "include-mac-address" | "exclude-mac-address" => {
             if list(Value::is_string) {
                 capture
             } else {
@@ -422,6 +555,29 @@ impl TunFields {
             route_exclude_address_set,
             ..self.rest
         };
+        for (key, slot) in [
+            ("include-uid-range", &mut tun.include_uid_range),
+            ("exclude-uid-range", &mut tun.exclude_uid_range),
+        ] {
+            *slot = range_filter(map, key, platform, tun.auto_route, UID_BOUNDS, report)?;
+        }
+        for (key, slot) in [
+            ("exclude-src-port-range", &mut tun.exclude_src_port_range),
+            ("exclude-dst-port-range", &mut tun.exclude_dst_port_range),
+        ] {
+            *slot = range_filter(map, key, platform, tun.auto_route, PORT_BOUNDS, report)?;
+        }
+        if let Some(value) = map.get(INET6_ADDRESS) {
+            if platform.host_owns_tun() {
+                report.add(Notice::ignored_key(
+                    Kind::Info("unsupported_key"),
+                    INET6_PATH,
+                    "the host VPN service configures the TUN's addresses",
+                ));
+            } else {
+                tun.inet6_address = Some(inet6_addresses(value)?);
+            }
+        }
         if tun.filters_mac(platform) {
             for (key, slot) in MAC_KEYS
                 .into_iter()
@@ -468,6 +624,59 @@ mod tests {
         assert_eq!(tun.mtu, 1500);
         map.insert("route-address".into(), json!(["10.0.0.0"]));
         assert!(TunConfig::from_map(&map).is_err());
+    }
+
+    #[test]
+    fn linux_filters_validate_every_bound_without_truncating_or_swapping() {
+        let mut map = tun_defaults();
+        map.insert(
+            "include-uid-range".into(),
+            json!(["0x_3e8:0b_10000000000", "02000:1_025"]),
+        );
+        map.insert("exclude-dst-port-range".into(), json!(["1:65534"]));
+        let (tun, _) = TunConfig::decode(&map, Platform::Linux).unwrap();
+        assert_eq!(tun.include_uid_range, [(1000, 1024), (1024, 1025)]);
+        assert_eq!(tun.exclude_dst_port_range, [(1, 65534)]);
+
+        for (key, value) in [
+            ("include-uid-range", json!(["1:2", "4:3"])),
+            ("include-uid-range", json!(["1:4294967295"])),
+            ("exclude-uid-range", json!(["-1:2"])),
+            ("exclude-uid-range", json!(["3:"])),
+            ("exclude-src-port-range", json!(["1:65536"])),
+            ("exclude-src-port-range", json!(["1:65535"])),
+            ("exclude-dst-port-range", json!(["0:10"])),
+            ("exclude-dst-port-range", json!(["1-2"])),
+            ("exclude-dst-port-range", json!(["1:+2"])),
+            ("exclude-dst-port-range", json!([true])),
+        ] {
+            let mut map = tun_defaults();
+            map.insert(key.into(), value);
+            let err = TunConfig::decode(&map, Platform::Linux).unwrap_err();
+            assert!(err.message().starts_with(&format!("tun.{key}[")), "{err}");
+        }
+    }
+
+    #[test]
+    fn ipv6_address_lists_preserve_explicit_empty_and_reject_other_families() {
+        let mut map = tun_defaults();
+        assert!(
+            TunConfig::decode(&map, Platform::Linux)
+                .unwrap()
+                .0
+                .inet6_address
+                .is_none()
+        );
+        for empty in [Value::Null, json!([])] {
+            map.insert(INET6_ADDRESS.into(), empty);
+            let (tun, _) = TunConfig::decode(&map, Platform::Linux).unwrap();
+            assert_eq!(tun.inet6_address, Some(Vec::new()));
+        }
+        for invalid in [json!({}), json!(["10.0.0.1/24"]), json!(["fd00::1/129"])] {
+            map.insert(INET6_ADDRESS.into(), invalid);
+            let err = TunConfig::decode(&map, Platform::Linux).unwrap_err();
+            assert!(err.message().starts_with(INET6_PATH), "{err}");
+        }
     }
 
     #[test]

@@ -373,7 +373,7 @@ proxy-providers:
       - {name: ut, type: direct}
       - {name: fb, type: zerotier}
       - {name: gone, type: direct}
-  emptied: {type: file, path: p.yaml, override: {override-expr: ['.udp = true']}}
+  emptied: {type: file, path: p.yaml, override: {override-expr: ['.name |= ireduce']}}
 proxy-groups:
   - {name: sel, type: select, proxies: [a, REJECT-IMG, b, ut], use: [p, q]}
   - {name: named, type: select, proxies: [a, b], default-selected: b, url: 'http://probe.test/named'}

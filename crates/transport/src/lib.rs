@@ -20,6 +20,7 @@ mod simple_obfs;
 mod simple_obfs_server;
 mod singmux;
 mod v2ray_plugin;
+mod v2ray_quic;
 #[cfg(test)]
 mod wire_gate;
 pub mod ws;
@@ -51,6 +52,7 @@ pub use singmux::{
     brutal_response, serve_session as serve_mux_session,
 };
 pub use v2ray_plugin::V2rayPluginOptions;
+pub use v2ray_quic::V2rayQuicClient;
 pub use ws::WsOptions;
 pub use xhttp::{
     QuicDialFn, XhttpClient, XhttpClientOptions, XhttpDial, XhttpDownload, XhttpOptions,
@@ -171,6 +173,7 @@ pub enum Layer {
     H2(H2Options),
     /// Dials for itself, like `Grpc`.
     Xhttp(Arc<XhttpClient>),
+    V2rayQuic(Arc<V2rayQuicClient>),
     Http(HttpOptions),
     SimpleObfs(ObfsOptions),
     V2rayPlugin(V2rayPluginOptions),
@@ -187,6 +190,7 @@ impl Layer {
         match self {
             Layer::Grpc(client) => Some(client.idle()),
             Layer::Xhttp(client) => Some(&**client),
+            Layer::V2rayQuic(client) => Some(&**client),
             Layer::Ws(_)
             | Layer::H2(_)
             | Layer::Http(_)
@@ -239,6 +243,7 @@ impl TransportStack {
             match layer {
                 Layer::Grpc(client) => client.reset_sessions(),
                 Layer::Xhttp(client) => client.reset_sessions(),
+                Layer::V2rayQuic(client) => client.reset_sessions(),
                 Layer::Ws(_)
                 | Layer::H2(_)
                 | Layer::Http(_)
@@ -283,6 +288,7 @@ impl TransportStack {
             let stream = match (layer, io.take()) {
                 (Layer::Grpc(client), _) => client.dial(scope).await?,
                 (Layer::Xhttp(client), _) => client.dial(scope).await?,
+                (Layer::V2rayQuic(client), _) => client.dial(scope).await?,
                 (_, None) => {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidInput,

@@ -1,3 +1,5 @@
+use concord_common::meta::SniffedProtocol;
+
 use crate::Map;
 use crate::domain::{after_prefix, listed_names};
 use crate::error::{ConfigError, Result};
@@ -10,6 +12,7 @@ pub enum SniffProtocol {
     Http,
     Tls,
     Quic,
+    Classify(SniffedProtocol),
 }
 
 impl SniffProtocol {
@@ -18,7 +21,7 @@ impl SniffProtocol {
             "HTTP" => Some(SniffProtocol::Http),
             "TLS" => Some(SniffProtocol::Tls),
             "QUIC" => Some(SniffProtocol::Quic),
-            _ => None,
+            _ => SniffedProtocol::parse(name).map(Self::Classify),
         }
     }
 }
@@ -173,7 +176,7 @@ impl SnifferFields {
             out.sniff.push(SniffEntry {
                 protocol,
                 ports,
-                override_destination,
+                override_destination: override_for(protocol, override_destination),
             });
         }
         if out.sniff.is_empty() {
@@ -184,12 +187,17 @@ impl SnifferFields {
                 out.sniff.push(SniffEntry {
                     protocol,
                     ports: ports.clone(),
-                    override_destination: out.override_destination,
+                    override_destination: override_for(protocol, out.override_destination),
                 });
             }
         }
         Ok(out)
     }
+}
+
+fn override_for(protocol: SniffProtocol, requested: bool) -> bool {
+    // Classification-only sniffers never derive a destination.
+    requested && !matches!(protocol, SniffProtocol::Classify(_))
 }
 
 fn protocol(name: &str) -> Result<SniffProtocol> {
@@ -226,6 +234,46 @@ mod tests {
         assert_eq!(config.sniff[0].ports.len(), 2);
         assert!(!config.sniff[0].override_destination);
         assert!(config.sniff[1].override_destination);
+    }
+
+    #[test]
+    fn protocol_classifiers_are_opt_in_and_never_override_the_target() {
+        let mut map = sniffer_defaults();
+        let default = SnifferConfig::from_map(&map).unwrap();
+        assert!(!default.enable);
+        assert!(
+            default
+                .sniff
+                .iter()
+                .all(|e| !matches!(e.protocol, SniffProtocol::Classify(_)))
+        );
+        map.insert("enable".into(), json!(true));
+        map.insert("override-destination".into(), json!(true));
+        map.insert("sniff".into(), json!({"dns": {"ports": [5353]}, "STUN": {}, "Ntp": {}, "bitTorrent": {"override-destination": true}}));
+        let config = SnifferConfig::from_map(&map).unwrap();
+        assert_eq!(config.sniff.len(), 4);
+        for protocol in [
+            SniffedProtocol::Dns,
+            SniffedProtocol::Stun,
+            SniffedProtocol::Ntp,
+            SniffedProtocol::BitTorrent,
+        ] {
+            let entry = config
+                .sniff
+                .iter()
+                .find(|entry| entry.protocol == SniffProtocol::Classify(protocol))
+                .unwrap();
+            assert!(!entry.override_destination);
+            if protocol == SniffedProtocol::Dns {
+                assert_eq!(
+                    entry.ports,
+                    [PortRange {
+                        start: 5353,
+                        end: 5353
+                    }]
+                );
+            }
+        }
     }
 
     #[test]

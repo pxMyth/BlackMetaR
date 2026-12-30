@@ -51,6 +51,7 @@ pub enum UpstreamScheme {
     Rcode(Rcode),
     /// An `easytier` node's overlay names, answered by that node.
     EasyTier,
+    Tailscale,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -125,6 +126,21 @@ fn parse_port(text: &str) -> Result<u16> {
         .map_err(|_| ConfigError::new("invalid port after host"))
 }
 
+fn tailscale_node(rest: &str, hostport: &str) -> Result<String> {
+    if rest != hostport
+        || hostport.is_empty()
+        || hostport.contains([':', '\\', '%'])
+        || hostport
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch.is_control())
+    {
+        return Err(ConfigError::new(
+            "Tailscale DNS requires a node name without options",
+        ));
+    }
+    Ok(hostport.to_string())
+}
+
 pub fn parse_upstream(server: &str) -> Result<Upstream> {
     let normalized = pure_server(server);
     let (scheme, rest) = normalized
@@ -194,11 +210,21 @@ pub fn parse_upstream(server: &str) -> Result<Upstream> {
         }
         "system" => make(UpstreamScheme::System, String::new(), 0, String::new()),
         "dhcp" => {
-            let iface = body.to_string();
+            let iface = percent_decode_str(body)
+                .decode_utf8()
+                .map_err(|_| ConfigError::new("invalid DHCP interface name"))?;
+            if iface.trim().is_empty() || iface.contains(['/', '\\', '@', '?', '#', ':', '\0']) {
+                return Err(ConfigError::new("invalid DHCP interface name"));
+            }
             if iface == "system" {
                 make(UpstreamScheme::System, String::new(), 0, String::new())
             } else {
-                make(UpstreamScheme::Dhcp(iface), String::new(), 0, String::new())
+                make(
+                    UpstreamScheme::Dhcp(iface.into_owned()),
+                    String::new(),
+                    0,
+                    String::new(),
+                )
             }
         }
         "rcode" => {
@@ -218,11 +244,12 @@ pub fn parse_upstream(server: &str) -> Result<Upstream> {
                 String::new(),
             )
         }
-        "ts" | "tailscale" => {
-            return Err(ConfigError::new(format!(
-                "unsupported DNS scheme {scheme}://, it names a node this core sets aside"
-            )));
-        }
+        "ts" | "tailscale" => make(
+            UpstreamScheme::Tailscale,
+            tailscale_node(rest, hostport)?,
+            0,
+            String::new(),
+        ),
         other => {
             return Err(ConfigError::new(format!("unsupport scheme: {other}")));
         }
@@ -230,17 +257,22 @@ pub fn parse_upstream(server: &str) -> Result<Upstream> {
     Ok(upstream)
 }
 
-/// A tailscale server is asked through a node of that type, which this core has no DNS client
-/// for, so the server is skipped; a list left with none answers REFUSED rather than letting the
-/// names go to another resolver.
-fn overlay(server: &str) -> Option<&'static str> {
-    let scheme = server.split_once("://").map_or("", |(scheme, _)| scheme);
-    match scheme.to_ascii_lowercase().as_str() {
-        "ts" | "tailscale" => Some(
-            "DNS through a tailscale node is not supported by this core; the node still carries connections",
-        ),
-        _ => None,
+fn tailscale_upstream(server: &str) -> bool {
+    server.split_once("://").is_some_and(|(scheme, _)| {
+        scheme.eq_ignore_ascii_case("ts") || scheme.eq_ignore_ascii_case("tailscale")
+    })
+}
+
+fn skipped_tailscale(server: &str, bootstrap: bool) -> Option<&'static str> {
+    if !tailscale_upstream(server) {
+        return None;
     }
+    if bootstrap {
+        return Some("Tailscale DNS cannot bootstrap this resolver");
+    }
+    parse_upstream(server)
+        .is_err()
+        .then_some("Tailscale DNS requires a node name without options")
 }
 
 /// Gateway, first assignable address and exclusive end of a fake-IP pool.
@@ -284,8 +316,8 @@ fn fake_ip_range(text: &str, key: &str, v4: bool) -> Result<Option<IpCidr>> {
     Ok(Some(cidr))
 }
 
-fn only_set_aside(servers: &[String]) -> bool {
-    !servers.is_empty() && servers.iter().all(|server| overlay(server).is_some())
+fn only_tailscale(servers: &[String]) -> bool {
+    !servers.is_empty() && servers.iter().all(|server| tailscale_upstream(server))
 }
 
 fn fallback(
@@ -294,13 +326,13 @@ fn fallback(
     notes: &mut Vec<Ignored>,
 ) -> Result<Vec<Upstream>> {
     let fallback = parse_upstreams(servers, "dns.fallback", notes)?;
-    if fallback.is_empty() || !only_set_aside(nameserver) {
+    if fallback.is_empty() || !only_tailscale(nameserver) {
         return Ok(fallback);
     }
     notes.push(Ignored {
         kind: Kind::Warn(Cause::DnsFallbackDropped),
         key: "dns.fallback".to_string(),
-        why: "dns.nameserver has no server this core asks, so its names are refused and not sent to the fallback".to_string(),
+        why: "Tailscale-only nameservers do not use the fallback".to_string(),
     });
     Ok(Vec::new())
 }
@@ -312,8 +344,9 @@ pub fn parse_upstreams(
 ) -> Result<Vec<Upstream>> {
     let mut out: Vec<Upstream> = Vec::with_capacity(servers.len());
     let mut skipped = false;
+    let bootstrap = what == "dns.default-nameserver";
     for (index, server) in servers.iter().enumerate() {
-        if let Some(why) = overlay(server) {
+        if let Some(why) = skipped_tailscale(server, bootstrap) {
             skipped = true;
             notes.push(Ignored {
                 kind: Kind::Warn(Cause::DnsUpstreamSkipped),
@@ -617,8 +650,7 @@ impl DnsConfig {
         Ok((self.fake_ip_range, v6))
     }
 
-    /// The keys that hold a `dhcp://` upstream. The core runs it as `system://`, so the interface
-    /// is not bound.
+    /// The keys that explicitly request DHCPv4 DNS on a named interface.
     pub fn dhcp_keys(&self) -> Vec<&'static str> {
         let lists: [(&'static str, &[Upstream]); 5] = [
             ("dns.nameserver", &self.nameserver),
@@ -786,10 +818,22 @@ mod tests {
     }
 
     #[test]
+    fn tailscale_upstreams_use_the_exact_node_name() {
+        for text in ["ts://Office", "tailscale://Office"] {
+            let up = parse_upstream(text).unwrap();
+            assert_eq!(
+                (up.scheme, up.host.as_str(), up.port),
+                (UpstreamScheme::Tailscale, "Office", 0)
+            );
+        }
+    }
+
+    #[test]
     fn unsupported_forms_are_errors() {
         for bad in [
-            "ts://node",
-            "tailscale://node",
+            "ts://",
+            "tailscale://node:53",
+            "ts://node#DIRECT",
             "easytier://",
             "ftp://x",
             "rcode://nope",

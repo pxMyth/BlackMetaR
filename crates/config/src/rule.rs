@@ -7,6 +7,7 @@ pub use composition::{SubRuleError, resolve_sub_target, sub_rule_section, verify
 
 use concord_common::InboundKind;
 use concord_common::domain::lowercase;
+use concord_common::meta::SniffedProtocol;
 
 use crate::error::{ConfigError, Result};
 use crate::filter;
@@ -68,6 +69,7 @@ pub enum Cond {
     ProcessNameWildcard(String),
     ProcessPathWildcard(String),
     Network(NetworkKind),
+    Protocol(SniffedProtocol),
     Uid(Vec<UidRange>),
     InType(Vec<String>),
     InUser(Vec<String>),
@@ -127,6 +129,7 @@ impl Cond {
             Cond::ProcessNameWildcard(_) => "PROCESS-NAME-WILDCARD",
             Cond::ProcessPathWildcard(_) => "PROCESS-PATH-WILDCARD",
             Cond::Network(_) => "NETWORK",
+            Cond::Protocol(_) => "PROTOCOL",
             Cond::Uid(_) => "UID",
             Cond::InType(_) => "IN-TYPE",
             Cond::InUser(_) => "IN-USER",
@@ -316,6 +319,7 @@ pub const T1_RULE_TYPES: &[&str] = &[
     "URL-REGEX",
     "USER-AGENT",
     "SCRIPT",
+    "PROTOCOL",
 ];
 
 pub fn rule_type_names() -> impl Iterator<Item = &'static str> {
@@ -610,6 +614,9 @@ fn build_cond(parts: &Parts<'_>, remaining: usize) -> Result<Cond> {
                 return Err(ConfigError::new("unsupported network type, only TCP/UDP"));
             }
         },
+        "PROTOCOL" => Cond::Protocol(SniffedProtocol::parse(payload).ok_or_else(|| {
+            ConfigError::new("unsupported protocol, expected dns, stun, ntp or bittorrent")
+        })?),
         "UID" => {
             let ranges = parse_unsigned_ranges(payload)
                 .map_err(|err| ConfigError::new(format!("payloadRule error, {err}")))?;
@@ -1031,7 +1038,7 @@ mod tests {
     }
 
     #[test]
-    fn thirty_nine_types_are_known() {
-        assert_eq!(rule_type_names().count(), 40);
+    fn forty_one_types_are_known() {
+        assert_eq!(rule_type_names().count(), 41);
     }
 }

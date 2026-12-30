@@ -3,6 +3,7 @@
 mod convert;
 mod detect;
 mod lines;
+mod srs;
 
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -38,6 +39,8 @@ pub enum RuleSetError {
         #[from]
         FormatError,
     ),
+    #[error("invalid SRS rule set: {0}")]
+    Srs(#[source] FormatError),
 }
 
 enum Body {
@@ -54,6 +57,7 @@ enum Body {
         domains: Option<DomainSet>,
         ips: IpCidrSet,
     },
+    Srs(Box<srs::Set>),
 }
 
 pub struct RuleSet {
@@ -108,6 +112,7 @@ impl RuleSet {
             Body::Ip(set) => ranges(set),
             Body::Classical { heap_bytes, .. } => *heap_bytes,
             Body::Mixed { domains: set, ips } => domains(set) + ranges(ips),
+            Body::Srs(set) => set.heap_bytes(),
         }
     }
 
@@ -150,10 +155,11 @@ impl RuleSet {
     }
 
     pub fn behavior(&self) -> Behavior {
-        match self.body {
+        match &self.body {
             Body::Domain(_) => Behavior::Domain,
             Body::Ip(_) => Behavior::IpCidr,
             Body::Classical { .. } | Body::Mixed { .. } => Behavior::Classical,
+            Body::Srs(set) => set.behavior,
         }
     }
 
@@ -171,6 +177,7 @@ impl RuleSet {
     pub fn ip_ranges(&self) -> Option<&IpCidrSet> {
         match &self.body {
             Body::Ip(set) => Some(set),
+            Body::Srs(set) if set.behavior == Behavior::IpCidr => set.ips.as_ref(),
             _ => None,
         }
     }
@@ -196,6 +203,12 @@ impl RuleSet {
                 domain: true,
                 ip: true,
                 resolve_ip: true,
+                ..Demands::default()
+            },
+            Body::Srs(set) => Demands {
+                domain: set.has_domains(),
+                ip: set.ips.is_some(),
+                resolve_ip: set.ips.is_some(),
                 ..Demands::default()
             },
         }
@@ -257,23 +270,25 @@ impl RuleSet {
         }
     }
 
-    /// Reads rule-set file contents the way a rule provider does, capping `.mrs` uncompressed
-    /// expansion at `mrs_inflate_limit`.
+    /// Reads rule-set file contents the way a rule provider does, capping binary expansion
+    /// at `inflate_limit`.
     pub fn parse_bounded(
         behavior: Behavior,
         format: Format,
         bytes: &[u8],
         env: &CompileEnv,
-        mrs_inflate_limit: u64,
+        inflate_limit: u64,
     ) -> Result<ParsedRuleSet, RuleSetError> {
+        srs::check_format(format, bytes)?;
         match format {
+            Format::Srs => srs::parse(Some(behavior), bytes, inflate_limit),
             Format::Mrs => {
                 let mrs_behavior = match behavior {
                     Behavior::Domain => MrsBehavior::Domain,
                     Behavior::IpCidr => MrsBehavior::IpCidr,
                     Behavior::Classical => return Err(RuleSetError::InvalidFormat),
                 };
-                let file = mrs::decode_bounded(bytes, mrs_behavior, mrs_inflate_limit)
+                let file = mrs::decode_bounded(bytes, mrs_behavior, inflate_limit)
                     .map_err(RuleSetError::Mrs)?;
                 Ok(Self::from_mrs(file))
             }
@@ -306,6 +321,15 @@ impl RuleSet {
                 let ip = ev.dst_ip(true)?;
                 Ok(ip.is_some_and(|ip| ips.contains(ip)))
             }
+            Body::Srs(set) => {
+                if set.match_domain(ev.host) {
+                    return Ok(true);
+                }
+                let Some(ips) = &set.ips else {
+                    return Ok(false);
+                };
+                Ok(!ips.is_empty() && ev.dst_ip(true)?.is_some_and(|ip| ips.contains(ip)))
+            }
         }
     }
 
@@ -315,6 +339,7 @@ impl RuleSet {
             Body::Domain(set) | Body::Mixed { domains: set, .. } => {
                 set.as_ref().is_some_and(|set| set.has(host))
             }
+            Body::Srs(set) => set.match_domain(host),
             _ => self.query(host, None, geo),
         }
     }
@@ -322,6 +347,7 @@ impl RuleSet {
     pub fn match_ip(&self, ip: IpAddr, geo: &GeoStore) -> bool {
         match &self.body {
             Body::Ip(set) | Body::Mixed { ips: set, .. } => set.contains(ip),
+            Body::Srs(set) => set.ips.as_ref().is_some_and(|set| set.contains(ip)),
             _ => self.query("", Some(ip), geo),
         }
     }

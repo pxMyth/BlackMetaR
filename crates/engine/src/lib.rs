@@ -30,6 +30,7 @@ mod tunnels;
 mod usage;
 mod views;
 
+pub use apply::external_controller::ControllerEndpoints;
 pub use concord_config::general::{ControllerCors, Credential, General};
 pub use concord_config::group::GroupKind;
 pub use concord_config::mesh::inbound_table;

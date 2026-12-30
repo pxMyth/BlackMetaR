@@ -1343,9 +1343,14 @@ async fn garbage_is_not_answered_and_an_empty_question_is_a_server_failure() {
 }
 
 #[tokio::test]
-async fn a_dhcp_interface_upstream_asks_the_system_servers() {
+async fn only_the_explicit_dhcp_system_alias_asks_handed_over_servers() {
     let server = serve_udp(answer_with(Ipv4Addr::new(10, 6, 0, 3)), Duration::ZERO).await;
-    let (resolver, _) = build(&config(&["dhcp://en0".to_string()]));
+    let (resolver, _) = build(&config(&["dhcp://no-such-dhcp0".into()]));
+    resolver.set_system_servers(vec![server.addr]);
+    assert!(lookup_v4(&resolver, "dhcp.test").await.is_err());
+    assert_eq!(server.hits(), 0);
+
+    let (resolver, _) = build(&config(&["dhcp://system".into()]));
     resolver.set_system_servers(vec![server.addr]);
     assert_eq!(
         lookup_v4(&resolver, "dhcp.test").await.unwrap(),

@@ -8,6 +8,7 @@ pub mod fuzzing;
 mod hpack;
 mod hpack_tables;
 mod http;
+mod protocols;
 mod quic;
 mod quic_crypto;
 mod skip_list;

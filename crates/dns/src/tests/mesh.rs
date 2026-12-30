@@ -86,6 +86,20 @@ impl MeshClaims for Tailnet {
         Ok(resp.to_vec().unwrap())
     }
 
+    async fn answer_explicit_tailscale(
+        &self,
+        node: &str,
+        query: &[u8],
+    ) -> std::io::Result<Vec<u8>> {
+        if node != "office" || !self.up.load(Ordering::SeqCst) {
+            return Err(std::io::ErrorKind::NotConnected.into());
+        }
+        let id = parse(query).metadata.id;
+        let mut answer = parse(&self.answer("", query).await?);
+        answer.metadata.id = id;
+        Ok(answer.to_vec().unwrap())
+    }
+
     async fn settled(&self) {
         let came_up = self.came_up.notified();
         if !self.up.load(Ordering::SeqCst) {
@@ -400,11 +414,25 @@ async fn an_upstream_on_the_tailnet_is_reached_through_it() {
 }
 
 #[tokio::test]
-async fn a_nameserver_list_of_only_tailscale_servers_refuses_and_keeps_off_the_fallback() {
+async fn an_explicit_tailscale_upstream_answers_names_outside_split_dns() {
+    let tailnet = Tailnet::running();
+    let name = "lookup.external.example";
+    let resolver = joined(&config(&["ts://office".to_string()]), &tailnet);
+    assert_eq!(
+        first_a(&ask_a(&resolver, name).await),
+        Some(ip("100.64.0.2"))
+    );
+    let wrong = joined(&config(&["tailscale://elsewhere".to_string()]), &tailnet);
+    assert!(lookup_v4(&wrong, name).await.is_err());
+    assert_eq!(*lock(&tailnet.asked), [(name.to_string(), RecordType::A)]);
+}
+
+#[tokio::test]
+async fn a_nameserver_list_of_only_invalid_tailscale_servers_refuses_and_keeps_off_the_fallback() {
     let fallback = serve_udp(answer_with(Ipv4Addr::new(10, 9, 9, 9)), Duration::ZERO).await;
     for lazy in [false, true] {
         let text = format!(
-            "dns:\n  enable: true\n  nameserver: ['ts://office', 'tailscale://office']\n  fallback: ['{}']\n  fallback-lazy-query: {lazy}\n",
+            "dns:\n  enable: true\n  nameserver: ['ts://office:53', 'tailscale://office:53']\n  fallback: ['{}']\n  fallback-lazy-query: {lazy}\n",
             fallback.udp_url()
         );
         let profile = concord_config::load_str(&text, &Default::default()).unwrap();

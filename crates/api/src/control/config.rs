@@ -248,6 +248,7 @@ impl Control {
             Outcome::Installed {
                 general,
                 external_ui,
+                controller_endpoints,
             } => {
                 self.bus.gate().set_level(general.log_level);
                 self.set_external_controller(ControllerSettings {
@@ -255,6 +256,11 @@ impl Control {
                     secret: general.secret.clone(),
                     cors: general.external_controller_cors.clone(),
                     external_ui: external_ui.cloned(),
+                    endpoints: if self.host_owned() {
+                        Default::default()
+                    } else {
+                        controller_endpoints.clone()
+                    },
                 });
                 self.publish(Some(ticket), None);
             }

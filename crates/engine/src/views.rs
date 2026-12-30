@@ -209,12 +209,17 @@ pub(crate) fn host_owns_controller(
     warnings: &mut Vec<WarningView>,
 ) {
     const MESSAGE: &str = "the host sets this; the profile's value is ignored";
+    let extra = std::mem::take(&mut general.controller_listeners);
     let written = [
         (
             "external-controller",
             !std::mem::take(&mut general.external_controller).is_empty(),
         ),
         ("secret", !std::mem::take(&mut general.secret).is_empty()),
+        ("external-controller-tls", !extra.https.is_empty()),
+        ("external-controller-unix", !extra.unix.is_empty()),
+        ("external-controller-pipe", !extra.pipe.is_empty()),
+        ("external-doh-server", !extra.doh.is_empty()),
         (
             "external-controller-cors",
             std::mem::take(&mut general.external_controller_cors)

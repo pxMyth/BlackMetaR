@@ -39,6 +39,7 @@ struct SlotState {
     tailnet: Tailnet,
     staged_leases: usize,
     canonical_dir: PathBuf,
+    dns_name: String,
     receipts: DirReceipts,
     inbound: inbound::Admission,
 }
@@ -76,6 +77,7 @@ impl SlotState {
             status,
             snapshot,
             remembered_suffixes: self.tailnet.store().snapshot_arc(),
+            dns_name: self.dns_name.clone(),
         }
     }
 
@@ -258,7 +260,12 @@ impl SlotState {
         }
     }
 
-    fn apply_start(&mut self, req: StartRequest<'_>) -> StepOutcome {
+    fn apply_start(&mut self, req: StartRequest<'_>, dns_name: &str) -> StepOutcome {
+        let dns_name = if dns_name.is_empty() {
+            "tailscale"
+        } else {
+            dns_name
+        };
         if let StartLease::Candidate(lease) = req.lease {
             self.consume_lease(lease);
         }
@@ -284,6 +291,7 @@ impl SlotState {
         }
         let mut attempt = req.attempt;
         attempt.generation = self.generation;
+        self.dns_name = dns_name.to_string();
         self.phase = SlotPhase::Active {
             authority,
             attempt,
@@ -442,7 +450,7 @@ impl SlotState {
 
     /// Single transition function for ALL slot events: leases, lifecycle, versioned tunnel state,
     /// receipts, authority transitions, and netmap digests.
-    fn apply(&mut self, event: SlotEvent<'_>) -> StepOutcome {
+    fn apply(&mut self, event: SlotEvent<'_>, dns_name: &str) -> StepOutcome {
         match event {
             SlotEvent::Acquire(kind) => {
                 let allowed = match kind {
@@ -466,7 +474,7 @@ impl SlotState {
                 };
                 StepOutcome::plain(ApplyResult::Applied, effect)
             }
-            SlotEvent::Start(req) => self.apply_start(req),
+            SlotEvent::Start(req) => self.apply_start(req, dns_name),
             SlotEvent::RegisterLaunch {
                 id,
                 generation,

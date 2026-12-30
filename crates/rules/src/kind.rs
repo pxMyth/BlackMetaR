@@ -45,12 +45,13 @@ pub enum RuleKind {
     And,
     Or,
     Not,
+    Protocol,
 }
 
 impl RuleKind {
     pub(crate) fn shared_name(self) -> Arc<str> {
-        static NAMES: [OnceLock<Arc<str>>; RuleKind::Not as usize + 1] =
-            [const { OnceLock::new() }; RuleKind::Not as usize + 1];
+        static NAMES: [OnceLock<Arc<str>>; RuleKind::Protocol as usize + 1] =
+            [const { OnceLock::new() }; RuleKind::Protocol as usize + 1];
         NAMES.get(self as usize).map_or_else(
             || self.name().into(),
             |name| name.get_or_init(|| self.name().into()).clone(),
@@ -89,6 +90,7 @@ impl RuleKind {
             RuleKind::ProcessPathWildcard => "ProcessPathWildcard",
             RuleKind::RuleSet => "RuleSet",
             RuleKind::Network => "Network",
+            RuleKind::Protocol => "Protocol",
             RuleKind::Uid => "Uid",
             RuleKind::SubRules => "SubRules",
             RuleKind::UrlRegex => "URLRegex",
@@ -134,6 +136,7 @@ impl RuleKind {
             Cond::ProcessNameWildcard(_) => RuleKind::ProcessNameWildcard,
             Cond::ProcessPathWildcard(_) => RuleKind::ProcessPathWildcard,
             Cond::Network(_) => RuleKind::Network,
+            Cond::Protocol(_) => RuleKind::Protocol,
             Cond::Uid(_) => RuleKind::Uid,
             Cond::InType(_) => RuleKind::InType,
             Cond::InUser(_) => RuleKind::InUser,

@@ -16,10 +16,10 @@ pub struct MeshConfig {
     pub inbound: Value,
 }
 
-/// mihomo's tailscale node keys, less the ones only a proxy has (`name`, `udp`, `ip-version`).
 /// `state_dir` is as written; the engine resolves it against the home directory.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TailscaleMesh {
+    pub name: String,
     pub hostname: String,
     pub auth_key: String,
     pub control_url: String,
@@ -157,8 +157,17 @@ fn names_a_server(url: &str) -> bool {
 }
 
 impl TailscaleMesh {
+    pub fn dns_name(&self) -> &str {
+        if self.name.is_empty() {
+            "tailscale"
+        } else {
+            &self.name
+        }
+    }
+
     fn read(f: &mut Fields<'_>) -> Result<TailscaleMesh> {
         let mesh = TailscaleMesh {
+            name: f.string("name")?.trim().to_string(),
             hostname: f.string("hostname")?,
             auth_key: f.string("auth-key")?,
             control_url: f.string("control-url")?,
@@ -188,6 +197,16 @@ impl TailscaleMesh {
         if mesh.dialer_proxy == TAILSCALE {
             return Err(ConfigError::new(
                 "'mesh.tailscale.dialer-proxy' cannot be TAILSCALE: the tailnet cannot carry itself",
+            ));
+        }
+        if mesh.name.contains([':', '/', '\\', '%', '?', '#', '@'])
+            || mesh
+                .name
+                .chars()
+                .any(|ch| ch.is_whitespace() || ch.is_control())
+        {
+            return Err(ConfigError::new(
+                "'mesh.tailscale.name': must be one node name without DNS options",
             ));
         }
         Ok(mesh)
@@ -224,6 +243,7 @@ mod tests {
             .tailscale
             .unwrap();
         assert_eq!(mesh, TailscaleMesh::default());
+        assert_eq!(mesh.dns_name(), "tailscale");
         assert!(!mesh.accept_routes && !mesh.ephemeral);
     }
 
@@ -285,19 +305,16 @@ mod tests {
             "hostname": "laptop", "auth-key": "tskey-auth-k", "control-url": "https://hs.test",
             "state-dir": "ts", "ephemeral": true, "accept-routes": true,
             "exit-node": " auto:any ", "exit-node-allow-lan-access": true,
-            "dialer-proxy": "hop", "interface-name": "en0", "routing-mark": 7,
+            "name": "office", "dialer-proxy": "hop", "interface-name": "en0", "routing-mark": 7,
         }}))
         .unwrap()
         .tailscale
         .unwrap();
         assert_eq!(
-            (
-                mesh.hostname.as_str(),
-                mesh.auth_key.as_str(),
-                mesh.control_url.as_str()
-            ),
-            ("laptop", "tskey-auth-k", "https://hs.test")
+            (mesh.name.as_str(), mesh.dns_name(), mesh.hostname.as_str()),
+            ("office", "office", "laptop")
         );
+        assert_eq!(mesh.auth_key.as_str(), "tskey-auth-k");
         assert_eq!(
             (mesh.state_dir.as_str(), mesh.exit_node.as_str()),
             ("ts", "auto:any")
@@ -322,6 +339,8 @@ mod tests {
             json!({"tailscale": {"enable": false, "hostname": {"a": 1}}}),
             json!({"tailscale": {"control-url": "hs.test"}}),
             json!({"tailscale": {"enable": true, "dialer-proxy": "TAILSCALE"}}),
+            json!({"tailscale": {"enable": true, "name": "office:53"}}),
+            json!({"tailscale": {"enable": true, "name": "office#DIRECT"}}),
         ] {
             assert!(read(bad.clone()).is_err(), "{bad}");
         }

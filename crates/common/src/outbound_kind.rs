@@ -12,6 +12,8 @@ pub enum OutboundKind {
     Shadowsocks,
     ShadowsocksR,
     Snell,
+    Socks4,
+    Socks4a,
     Socks5,
     GostRelay,
     Http,
@@ -48,6 +50,8 @@ impl OutboundKind {
             OutboundKind::Shadowsocks => "Shadowsocks",
             OutboundKind::ShadowsocksR => "ShadowsocksR",
             OutboundKind::Snell => "Snell",
+            OutboundKind::Socks4 => "Socks4",
+            OutboundKind::Socks4a => "Socks4a",
             OutboundKind::Socks5 => "Socks5",
             OutboundKind::GostRelay => "GostRelay",
             OutboundKind::Http => "Http",
@@ -75,12 +79,13 @@ impl OutboundKind {
         matches!(self, OutboundKind::Direct | OutboundKind::Compatible)
     }
 
-    /// mihomo's `IsL3Protocol`: a DNS upstream's connection through such an outbound is given
-    /// an address, as the outbound would look a name up itself, maybe through that upstream.
+    /// A DNS upstream gives a locally resolving outbound an IP to avoid a lookup through itself.
+    /// This covers mihomo's `IsL3Protocol` and SOCKS4 without the SOCKS4a hostname extension.
     pub fn is_l3(self) -> bool {
         match self {
             OutboundKind::Direct
             | OutboundKind::Compatible
+            | OutboundKind::Socks4
             | OutboundKind::WireGuard
             | OutboundKind::Masque
             | OutboundKind::OpenVpn
@@ -95,6 +100,7 @@ impl OutboundKind {
             | OutboundKind::Shadowsocks
             | OutboundKind::ShadowsocksR
             | OutboundKind::Snell
+            | OutboundKind::Socks4a
             | OutboundKind::Socks5
             | OutboundKind::GostRelay
             | OutboundKind::Http

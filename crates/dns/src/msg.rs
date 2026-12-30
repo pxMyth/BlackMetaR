@@ -321,6 +321,25 @@ fn invalid_dns<E: Into<Box<dyn std::error::Error + Send + Sync>>>(err: E) -> io:
 }
 
 pub fn decode(bytes: &[u8]) -> io::Result<Message> {
+    decode_with_extent(bytes).map(|(message, _)| message)
+}
+
+/// An ordinary query with one question and a fully consumed DNS wire image.
+/// This is stricter than server admission: an ambiguous packet is not a routing fact.
+pub fn is_standard_query(bytes: &[u8]) -> bool {
+    let Some([_, _, flags, low, 0, 1, 0, 0, 0, 0, ar0, ar1]) = bytes.first_chunk::<HEADER_BYTES>()
+    else {
+        return false;
+    };
+    bytes.len() >= HEADER_BYTES + MIN_QUESTION_BYTES
+        && flags & 0xfe == 0
+        && low & 0xcf == 0
+        && usize::from(u16::from_be_bytes([*ar0, *ar1]))
+            <= (bytes.len() - HEADER_BYTES - MIN_QUESTION_BYTES) / 11
+        && decode_with_extent(bytes).is_ok_and(|(_, end)| end == bytes.len())
+}
+
+fn decode_with_extent(bytes: &[u8]) -> io::Result<(Message, usize)> {
     let mut decoder = BinDecoder::new(bytes);
     let Header {
         mut metadata,
@@ -352,7 +371,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<Message> {
     message.additionals = additionals;
     message.signature = signature;
     message.edns = edns;
-    Ok(message)
+    Ok((message, decoder.index()))
 }
 
 /// What a DNS server does with a packet before resolving it, as miekg/dns does by default.

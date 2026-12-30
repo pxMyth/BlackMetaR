@@ -38,6 +38,7 @@ fn build_kind(def: &ProxyDef, ctx: &BuildCtx) -> Result<Arc<dyn Outbound>, Build
         ProxyKind::Rematch(opts) => Ok(Arc::new(crate::rematch::Rematch::new(
             &def.name, kind, opts,
         ))),
+        ProxyKind::Socks4(opts) | ProxyKind::Socks4a(opts) => crate::socks4::build(def, opts, ctx),
         ProxyKind::Socks5(opts) => crate::socks5::build(def, opts, ctx),
         ProxyKind::GostRelay(opts) => crate::gost_relay::build(def, opts, ctx),
         ProxyKind::Http(opts) => crate::http::build(def, opts, ctx),

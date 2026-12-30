@@ -47,6 +47,8 @@ pub const T0_PROXY_TYPES: &[&str] = &[
     "http",
 ];
 pub const T1_PROXY_TYPES: &[&str] = &[
+    "socks4",
+    "socks4a",
     "wireguard",
     "masque",
     "openvpn",
@@ -242,6 +244,7 @@ fn parse_typed(
         "hysteria2" => ProxyKind::Hysteria2(Box::new(parse_hysteria2(f)?)),
         "tuic" => ProxyKind::Tuic(Box::new(parse_tuic(f)?)),
         "anytls" => ProxyKind::AnyTls(Box::new(parse_anytls(f)?)),
+        "socks4" | "socks4a" => parse_socks4(f, type_name, smux.as_ref())?,
         "socks5" => ProxyKind::Socks5(parse_socks5(f)?),
         "gost-relay" => ProxyKind::GostRelay(Box::new(gost_relay_opts(f)?)),
         "http" => ProxyKind::Http(parse_http(f)?),
@@ -307,6 +310,7 @@ fn parse_vmess(f: &mut Fields<'_>) -> R<VmessOpts> {
     f.has("mekya-opts");
     f.has("mkcp-opts");
     let transport = transport(f, &network)?;
+    transport::check_quic_tls(&transport, &tls)?;
     ignore_ws_reality(f, &tls, &transport);
     let (packet_addr, xudp, packet_encoding) = packet_fields(f)?;
     Ok(VmessOpts {
@@ -332,13 +336,18 @@ fn parse_vless(f: &mut Fields<'_>) -> R<VlessOpts> {
     tls.enabled = f.boolean("tls")?;
     let network = f.string("network")?;
     let transport = transport(f, &network)?;
+    transport::check_quic_tls(&transport, &tls)?;
     ignore_ws_reality(f, &tls, &transport);
+    let flow = f.string("flow")?;
+    if matches!(transport, Transport::Quic) && !flow.is_empty() {
+        return quarantine("VLESS flow is not supported over V2Ray QUIC");
+    }
     let (packet_addr, xudp, packet_encoding) = packet_fields(f)?;
     Ok(VlessOpts {
         server,
         port,
         uuid,
-        flow: f.string("flow")?,
+        flow,
         encryption: f.string("encryption")?,
         tls,
         transport,
@@ -354,11 +363,15 @@ fn parse_trojan(f: &mut Fields<'_>) -> R<TrojanOpts> {
     let mut tls = tls_opts(f, "sni")?;
     tls.enabled = true;
     let network = f.string("network")?;
-    // mihomo's trojan speaks only ws and grpc; any other network is plain TCP.
+    // Preserve mihomo's TCP fallback for the HTTP transports.
     let transport = match transport(f, &network)? {
         Transport::H2(_) | Transport::Http(_) => Transport::Tcp,
         other => other,
     };
+    if matches!(transport, Transport::Quic) && f.opt_bool("tls")? == Some(false) {
+        return quarantine("V2Ray QUIC requires TLS");
+    }
+    transport::check_quic_tls(&transport, &tls)?;
     ignore_ws_reality(f, &tls, &transport);
     let ss = match f.sub("ss-opts")? {
         Some(mut o) => Some(TrojanSsOpts {
@@ -508,6 +521,40 @@ fn parse_anytls(f: &mut Fields<'_>) -> R<AnyTlsOpts> {
         tls,
         client_metadata: f.string("client-metadata")?,
         disable_reuse: f.boolean("disable-reuse")?,
+    })
+}
+
+fn parse_socks4(f: &mut Fields<'_>, kind: &str, smux: Option<&SmuxOpts>) -> R<ProxyKind> {
+    let (server, port) = server_port(f)?;
+    let username = f.string("username")?;
+    if username.len() > 255 || username.as_bytes().contains(&0) {
+        return Err(
+            ConfigError::new("'username': SOCKS4 needs at most 255 bytes without NUL").into(),
+        );
+    }
+    let network = f.string("network")?;
+    if !matches!(network.as_str(), "" | "tcp") {
+        return quarantine(format!("{kind}: 'network' must be 'tcp'"));
+    }
+    for (key, enabled) in [
+        ("password", !f.string("password")?.is_empty()),
+        ("tls", f.boolean("tls")?),
+        ("udp-over-tcp", f.boolean("udp-over-tcp")?),
+        ("smux", smux.is_some_and(|opts| opts.enabled)),
+    ] {
+        if enabled {
+            return quarantine(format!("{kind} does not support '{key}'"));
+        }
+    }
+    let opts = Socks4Opts {
+        server,
+        port,
+        username,
+    };
+    Ok(if kind == "socks4a" {
+        ProxyKind::Socks4a(opts)
+    } else {
+        ProxyKind::Socks4(opts)
     })
 }
 

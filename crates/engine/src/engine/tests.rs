@@ -1470,6 +1470,7 @@ async fn elevated_engine_callers_reject_hard_links_and_symlink_parents() {
         },
         interval: 0,
         fallback: Vec::new(),
+        path_in_bundle: None,
         from_module: false,
         raw: Default::default(),
     };

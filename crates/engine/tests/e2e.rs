@@ -674,7 +674,7 @@ async fn a_node_that_cannot_be_built_is_set_aside_and_the_config_runs() {
 async fn a_provider_emptied_for_override_expr_leaves_the_config_running() {
     let rig = Rig::new();
     rig.apply(
-        "proxy-providers:\n  sub:\n    type: inline\n    override:\n      override-expr: ['.udp = true']\n    \
+        "proxy-providers:\n  sub:\n    type: inline\n    override:\n      override-expr: ['.name |= ireduce']\n    \
          payload:\n      - {name: a, type: socks5, server: 127.0.0.1, port: 1}\n\
          proxy-groups:\n  - {name: G, type: select, use: [sub], proxies: [DIRECT]}\n\
          rules:\n  - MATCH,G\n",

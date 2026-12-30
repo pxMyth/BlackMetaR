@@ -1076,6 +1076,7 @@ dependencies = [
  "concord-common",
  "concord-config",
  "fancy-regex",
+ "flate2",
  "indexmap",
  "maxminddb",
  "prost",

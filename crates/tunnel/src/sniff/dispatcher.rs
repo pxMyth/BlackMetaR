@@ -5,6 +5,7 @@ use std::task::Poll;
 use std::time::Duration;
 
 use concord_common::addr::unmap;
+use concord_common::meta::SniffedProtocol;
 use concord_common::sync::lock;
 use concord_common::{DnsMode, Host};
 use tokio::io::{AsyncRead, ReadBuf};
@@ -12,6 +13,7 @@ use tokio::time::{Instant, timeout_at};
 
 use super::error::SniffError;
 use super::http::HttpSniffer;
+use super::protocols;
 use super::quic::QuicSniffer;
 use super::skip_list::{FAILURES_BEFORE_SKIP, SkipKey, SkipList};
 use super::tls::TlsSniffer;
@@ -30,16 +32,32 @@ pub enum SnifferKind {
     Tls,
     Http,
     Quic,
+    Classify(SniffedProtocol),
 }
 
 impl SnifferKind {
-    fn default_port(self) -> u16 {
-        match self {
-            SnifferKind::Tls | SnifferKind::Quic => 443,
-            SnifferKind::Http => 80,
-        }
+    fn default_ports(self) -> Vec<(u16, u16)> {
+        let port = match self {
+            Self::Tls | Self::Quic => 443,
+            Self::Http => 80,
+            Self::Classify(SniffedProtocol::Dns) => 53,
+            Self::Classify(SniffedProtocol::Stun) => 3478,
+            Self::Classify(SniffedProtocol::Ntp) => 123,
+            Self::Classify(SniffedProtocol::BitTorrent) => return vec![(6881, 6889)],
+        };
+        vec![(port, port)]
     }
 }
+
+const SNIFFER_ORDER: [SnifferKind; 7] = [
+    SnifferKind::Tls,
+    SnifferKind::Http,
+    SnifferKind::Quic,
+    SnifferKind::Classify(SniffedProtocol::Dns),
+    SnifferKind::Classify(SniffedProtocol::Stun),
+    SnifferKind::Classify(SniffedProtocol::Ntp),
+    SnifferKind::Classify(SniffedProtocol::BitTorrent),
+];
 
 #[derive(Clone, Debug)]
 pub struct SnifferEntry {
@@ -52,7 +70,7 @@ pub struct SnifferEntry {
 #[derive(Default)]
 pub struct DispatcherConfig {
     pub enable: bool,
-    /// Order-free: the dispatcher tries them as TLS, HTTP, QUIC.
+    /// Order-free: named sniffers take precedence over protocol-only matches.
     pub sniffers: Vec<SnifferEntry>,
     pub force_domain: Vec<Arc<dyn DomainMatch>>,
     pub skip_domain: Vec<Arc<dyn DomainMatch>>,
@@ -70,6 +88,7 @@ pub struct SniffTarget<'a> {
     pub dst_port: u16,
     pub dns_mode: &'a mut Option<DnsMode>,
     pub sniff_host: &'a mut Option<Host>,
+    pub protocol: &'a mut Option<SniffedProtocol>,
 }
 
 impl SniffTarget<'_> {
@@ -116,6 +135,35 @@ impl ValidatedHost {
 enum Transport {
     Stream(Box<dyn DataSniffer>),
     Quic,
+    Classify(SniffedProtocol),
+}
+
+impl Transport {
+    fn is_stream(&self) -> bool {
+        matches!(
+            self,
+            Self::Stream(_) | Self::Classify(SniffedProtocol::Dns | SniffedProtocol::BitTorrent)
+        )
+    }
+
+    fn sniff_stream(&self, data: &[u8]) -> Result<StreamMatch, SniffError> {
+        match self {
+            Self::Stream(sniffer) => ValidatedHost::parse(sniffer.sniff(data)?)
+                .map(StreamMatch::Domain)
+                .ok_or(SniffError::NoClue),
+            Self::Classify(protocol) => {
+                protocols::stream(*protocol, data)?;
+                Ok(StreamMatch::Protocol(*protocol))
+            }
+            Self::Quic => Err(SniffError::NoClue),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum StreamMatch {
+    Domain(ValidatedHost),
+    Protocol(SniffedProtocol),
 }
 
 struct Configured {
@@ -174,6 +222,11 @@ impl Policy {
         } else {
             Eligibility::Skip
         }
+    }
+
+    fn skips_target_domain(&self, target: &SniffTarget<'_>) -> bool {
+        let host = target.host_str();
+        !host.is_empty() && self.skip_domain.iter().any(|m| m.matches(host))
     }
 
     pub(super) fn is_skipped_domain(&self, host: &ValidatedHost) -> bool {
@@ -258,7 +311,7 @@ pub(super) fn is_domain_name(s: &str) -> bool {
 }
 
 struct Candidate<'a> {
-    sniffer: &'a dyn DataSniffer,
+    transport: &'a Transport,
     override_dest: DestOverride,
     /// The shortest buffer another parse can do more with.
     want: usize,
@@ -285,12 +338,12 @@ pub struct Dispatcher {
 impl Dispatcher {
     pub fn new(config: DispatcherConfig) -> Self {
         let mut sniffers = Vec::new();
-        for kind in [SnifferKind::Tls, SnifferKind::Http, SnifferKind::Quic] {
+        for kind in SNIFFER_ORDER {
             let Some(entry) = config.sniffers.iter().rfind(|e| e.kind == kind) else {
                 continue;
             };
             let ports = if entry.ports.is_empty() {
-                vec![(kind.default_port(), kind.default_port())]
+                kind.default_ports()
             } else {
                 entry
                     .ports
@@ -302,6 +355,7 @@ impl Dispatcher {
                 SnifferKind::Tls => Transport::Stream(Box::new(TlsSniffer)),
                 SnifferKind::Http => Transport::Stream(Box::new(HttpSniffer)),
                 SnifferKind::Quic => Transport::Quic,
+                SnifferKind::Classify(protocol) => Transport::Classify(protocol),
             };
             sniffers.push(Configured {
                 ports,
@@ -329,30 +383,22 @@ impl Dispatcher {
         self.enable
     }
 
-    fn tcp_candidates(&self, dst_port: u16) -> impl Iterator<Item = Candidate<'_>> {
+    fn tcp_entries(&self, dst_port: u16) -> impl Iterator<Item = &Configured> {
         self.sniffers
             .iter()
-            .filter(move |c| c.supports_port(dst_port))
-            .filter_map(|c| match &c.transport {
-                Transport::Stream(sniffer) => Some(Candidate {
-                    sniffer: sniffer.as_ref(),
-                    override_dest: c.override_dest,
-                    want: 1,
-                }),
-                Transport::Quic => None,
-            })
+            .filter(move |c| c.transport.is_stream() && c.supports_port(dst_port))
     }
 
-    /// Reads ahead from `stream` into `head` (at most 64 KiB) and writes a
-    /// sniffed domain to `target`. The caller replays `head` afterwards, also
-    /// when this returns false.
+    /// Returns true only when a domain was applied; only that can rescue a failed
+    /// metadata pre-handle. A protocol-only result is available in `target.protocol`.
+    /// The caller replays `head` even when this returns false.
     pub async fn sniff_tcp<S: AsyncRead + Unpin>(
         &self,
         stream: &mut S,
         head: &mut Vec<u8>,
         target: &mut SniffTarget<'_>,
     ) -> bool {
-        if self.tcp_candidates(target.dst_port).next().is_none() {
+        if self.tcp_entries(target.dst_port).next().is_none() {
             return false;
         }
         let force = match self.policy.eligibility(target) {
@@ -362,22 +408,40 @@ impl Dispatcher {
         };
 
         let dst: SkipKey = (*target.dst_ip, target.dst_port);
-        if !force
+        let has_domains = self
+            .tcp_entries(target.dst_port)
+            .any(|c| matches!(c.transport, Transport::Stream(_)));
+        let skip_domains = has_domains
+            && !force
             && self
                 .skip_list()
                 .get(&dst)
-                .is_some_and(|failures| failures > FAILURES_BEFORE_SKIP)
-        {
-            tracing::debug!(?dst, "[Sniffer] skip sniffing due to multiple failures");
-            return false;
+                .is_some_and(|failures| failures > FAILURES_BEFORE_SKIP);
+        if skip_domains {
+            tracing::debug!(
+                ?dst,
+                "[Sniffer] skip domain sniffing due to multiple failures"
+            );
         }
 
-        let candidates = self.tcp_candidates(target.dst_port).collect();
-        let (host, override_dest) = match self.sniff_domain(stream, head, candidates).await {
+        let candidates = self
+            .tcp_entries(target.dst_port)
+            .filter(|c| match c.transport {
+                Transport::Stream(_) => !skip_domains,
+                Transport::Classify(_) => self.enable && !self.policy.skips_target_domain(target),
+                Transport::Quic => false,
+            })
+            .map(|c| Candidate {
+                transport: &c.transport,
+                override_dest: c.override_dest,
+                want: 1,
+            })
+            .collect();
+        let (found, override_dest) = match self.sniff_stream(stream, head, candidates).await {
             Ok(found) => found,
             Err(err) => {
                 // Says nothing of what the address serves, as a browser's speculative connection.
-                if !force && err != SniffError::Closed {
+                if has_domains && !skip_domains && !force && err != SniffError::Closed {
                     self.skip_list().record_failure(dst);
                 }
                 tracing::debug!(?dst, %err, "[Sniffer] all sniffing failed");
@@ -385,6 +449,13 @@ impl Dispatcher {
             }
         };
 
+        let host = match found {
+            StreamMatch::Protocol(protocol) => {
+                *target.protocol = Some(protocol);
+                return false;
+            }
+            StreamMatch::Domain(host) => host,
+        };
         if self.policy.is_skipped_domain(&host) {
             tracing::debug!(host = host.as_str(), "[Sniffer] skip sni");
             return false;
@@ -411,16 +482,41 @@ impl Dispatcher {
         })
     }
 
+    /// Check the initial datagram without delaying setup. No detector owns the
+    /// flow if two configured protocols both accept the same wire image.
+    pub(crate) fn sniff_udp_protocol(&self, bytes: &[u8], target: &mut SniffTarget<'_>) {
+        let mut candidates = self.sniffers.iter().filter_map(|c| match c.transport {
+            Transport::Classify(protocol) if c.supports_port(target.dst_port) => Some(protocol),
+            _ => None,
+        });
+        let Some(first) = candidates.next() else {
+            return;
+        };
+        if !self.enable
+            || self.policy.eligibility(target) == Eligibility::Skip
+            || self.policy.skips_target_domain(target)
+        {
+            return;
+        }
+        let mut matched = std::iter::once(first)
+            .chain(candidates)
+            .filter(|&protocol| protocols::datagram(protocol, bytes));
+        let protocol = matched.next();
+        if matched.next().is_none() {
+            *target.protocol = protocol;
+        }
+    }
+
     fn skip_list(&self) -> std::sync::MutexGuard<'_, SkipList> {
         lock(&self.skip_list)
     }
 
-    async fn sniff_domain<S: AsyncRead + Unpin>(
+    async fn sniff_stream<S: AsyncRead + Unpin>(
         &self,
         stream: &mut S,
         head: &mut Vec<u8>,
         mut candidates: Vec<Candidate<'_>>,
-    ) -> Result<(ValidatedHost, DestOverride), SniffError> {
+    ) -> Result<(StreamMatch, DestOverride), SniffError> {
         if candidates.is_empty() {
             return Err(SniffError::AllFailed);
         }
@@ -445,11 +541,9 @@ impl Dispatcher {
                     return false;
                 }
                 if current.want <= data.len() {
-                    match current.sniffer.sniff(data) {
-                        Ok(host) => {
-                            if let Some(host) = ValidatedHost::parse(host) {
-                                found = Some((host, current.override_dest));
-                            }
+                    match current.transport.sniff_stream(data) {
+                        Ok(matched) => {
+                            found = Some((matched, current.override_dest));
                             return false;
                         }
                         // Only a request beyond this snapshot can make progress.

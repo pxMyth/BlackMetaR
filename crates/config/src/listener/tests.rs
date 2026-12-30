@@ -11,6 +11,7 @@ mod naive;
 mod reality;
 mod shadowquic;
 mod trusttunnel;
+mod v2ray_quic;
 
 fn maps(items: Value) -> Vec<Map> {
     items
@@ -122,6 +123,45 @@ fn malformed_listeners_reject_the_profile() {
         error(json!([{"name": "v", "type": "vmess", "users": [{"username": "a"}]}]))
             .contains("uuid")
     );
+}
+
+#[test]
+fn v2ray_quic_carriers_never_fall_back_to_plain_stream_listeners() {
+    for protocol in ["vmess", "vless", "trojan"] {
+        for shape in [
+            json!({"network": "QUIC"}),
+            json!({"Network": ["quic"]}),
+            json!({"Transport": {"Type": "quic"}}),
+        ] {
+            let mut listener = json!({
+                "name": "in",
+                "type": protocol,
+                "port": 2080,
+                "certificate": "cert.pem",
+                "private-key": "key.pem",
+                "users": if protocol == "trojan" {
+                    json!([{"password": "secret"}])
+                } else {
+                    json!([{"username": "alice", "uuid": "b831381d-6324-4d53-ad4f-8cda48b30811"}])
+                },
+            });
+            listener
+                .as_object_mut()
+                .unwrap()
+                .extend(shape.as_object().unwrap().clone());
+            let def = one(listener);
+            assert_eq!(def.kind.type_name(), protocol);
+            assert!(matches!(
+                def.kind,
+                ListenerKind::VmessQuic(_, _)
+                    | ListenerKind::VlessQuic(_, _)
+                    | ListenerKind::TrojanQuic(_, _)
+            ));
+        }
+    }
+    let normal =
+        one(json!({"name": "in", "type": "vmess", "network": "tcp", "users": [{"uuid": "u"}]}));
+    assert!(matches!(normal.kind, ListenerKind::Vmess(_)));
 }
 
 #[test]

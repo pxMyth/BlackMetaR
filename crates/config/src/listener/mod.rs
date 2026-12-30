@@ -17,8 +17,35 @@ use crate::error::{ConfigError, Result};
 use crate::net::PortRange;
 use crate::protocol::mieru_credentials;
 
-pub use parse::{LISTENER_TYPES, from_general, read};
+pub use parse::{from_general, read};
 pub use tunnel::{HostPort, TunnelDef};
+
+/// Named listener types recognized by the parser, including those reported as unsupported.
+pub const LISTENER_TYPES: &[&str] = &[
+    "socks",
+    "http",
+    "tproxy",
+    "redir",
+    "mixed",
+    "tunnel",
+    "tun",
+    "shadowsocks",
+    "snell",
+    "vmess",
+    "vless",
+    "trojan",
+    "hysteria",
+    "hysteria2",
+    "hysteria2-realm",
+    "tuic",
+    "shadowquic",
+    "naive",
+    "anytls",
+    "mieru",
+    "sudoku",
+    "trusttunnel",
+    "masque",
+];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListenerDef {
@@ -76,7 +103,11 @@ pub enum ListenerKind {
     Vmess(VmessServer),
     Vless(VlessServer),
     Trojan(TrojanServer),
+    VmessQuic(Box<VmessServer>, V2rayQuicServer),
+    VlessQuic(Box<VlessServer>, V2rayQuicServer),
+    TrojanQuic(Box<TrojanServer>, V2rayQuicServer),
     Tuic(TuicServer),
+    Hysteria(HysteriaServer),
     Hysteria2(Hysteria2Server),
     Hysteria2Realm(Hysteria2RealmServer),
     AnyTls(AnyTlsServer),
@@ -137,8 +168,11 @@ impl ListenerKind {
             ListenerKind::Snell(_) => "snell",
             ListenerKind::Vmess(_) => "vmess",
             ListenerKind::Vless(_) => "vless",
-            ListenerKind::Trojan(_) => "trojan",
+            ListenerKind::Trojan(_) | ListenerKind::TrojanQuic(_, _) => "trojan",
+            ListenerKind::VmessQuic(_, _) => "vmess",
+            ListenerKind::VlessQuic(_, _) => "vless",
             ListenerKind::Tuic(_) => "tuic",
+            ListenerKind::Hysteria(_) => "hysteria",
             ListenerKind::Hysteria2(_) => "hysteria2",
             ListenerKind::Hysteria2Realm(_) => "hysteria2-realm",
             ListenerKind::AnyTls(_) => "anytls",
@@ -215,6 +249,12 @@ pub struct HttpCarriers {
     pub ws_path: Option<String>,
     pub grpc_service_name: Option<String>,
     pub xhttp: Option<XhttpServer>,
+}
+
+impl HttpCarriers {
+    fn is_empty(&self) -> bool {
+        self.ws_path.is_none() && self.grpc_service_name.is_none() && self.xhttp.is_none()
+    }
 }
 
 pub use concord_common::xhttp::XhttpServerOptions as XhttpServer;
@@ -355,6 +395,12 @@ pub struct VmessServer {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct V2rayQuicServer {
+    pub tls: ServerTls,
+    pub alpn: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VlessUser {
     pub username: String,
     pub uuid: String,
@@ -489,6 +535,41 @@ pub struct Hysteria2Server {
     pub masquerade: Option<Masquerade>,
     pub mux: MuxServer,
     pub realm: Option<Box<Hysteria2ServerRealm>>,
+}
+
+/// How a Hysteria v1 listener obfuscates its QUIC datagrams. `xplus` XORs with a SHA-256
+/// mask keyed by `obfs`; `wechat-video` prefixes a counting header; `faketcp` is refused.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum HysteriaObfs {
+    #[default]
+    None,
+    XPlus(String),
+    WeChatVideo(Option<String>),
+}
+
+/// mihomo's `listener/inbound/hysteria.go`, Hysteria v1's server options. Rates, windows and
+/// `udp_mtu` are as written, 0 where absent; the server applies its defaults. `auth` is the
+/// base64 credential and `auth_str` the plain one, as the v1 client writes them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HysteriaServer {
+    pub users: IndexMap<String, String>,
+    pub up: String,
+    pub down: String,
+    pub auth: String,
+    pub auth_str: String,
+    pub obfs: HysteriaObfs,
+    pub protocol: String,
+    pub ignore_client_bandwidth: bool,
+    /// Empty certificate and key make the server sign its own.
+    pub tls: ServerTls,
+    pub alpn: Vec<String>,
+    pub udp_mtu: u32,
+    pub cwnd: u32,
+    pub bbr_profile: BbrProfile,
+    pub initial_stream_window: u64,
+    pub max_stream_window: u64,
+    pub initial_conn_window: u64,
+    pub max_conn_window: u64,
 }
 
 /// What a hysteria2 listener answers a request that is not a client's authentication

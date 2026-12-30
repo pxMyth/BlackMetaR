@@ -263,6 +263,7 @@ impl Engine {
             on_committed(Outcome::Installed {
                 general,
                 external_ui: next.external_ui.as_ref(),
+                controller_endpoints: &next.controller_endpoints,
             });
         }
         let changed = before != self.settings(&next);

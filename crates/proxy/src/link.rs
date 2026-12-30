@@ -13,6 +13,7 @@ use concord_transport::{
     XhttpOptions, XhttpReuse, XhttpSide, current_dial_scope, shadow_tls_dial, tls_dial,
 };
 
+mod v2ray_quic;
 mod xhttp_quic;
 
 use crate::ctx::{BuildCtx, BuildError};
@@ -356,6 +357,7 @@ pub(crate) fn build_link(spec: LinkSpec<'_>, ctx: &BuildCtx) -> Result<Link, Bui
             let layer = xhttp_layer(xhttp, tls, &egress, (server, port), ctx)?;
             Some(layer)
         }
+        Transport::Quic => Some(v2ray_quic::layer(&egress, tls, (server, port), ctx)?),
     };
     let stack = TransportStack::new(layer.into_iter().collect(), ctx.tasks.clone());
 

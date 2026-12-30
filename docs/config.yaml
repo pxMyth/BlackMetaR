@@ -1,4 +1,4 @@
-# Every key Concord reads, with what it does. This is a reference, not a recommended profile: do not
+# Every key BlackMetaR reads, with what it does. This is a reference, not a recommended profile: do not
 # run it whole. Copy the parts you need; a profile needs few of them.
 #
 # A key written plainly shows its default, so leaving it out changes nothing. The entries of
@@ -124,11 +124,17 @@ geox-url:
 # `geodata-mode`, `geodata-loader`, `geosite-matcher` and `geox-url.geoip` are accepted and have no
 # effect: see compatibility.md#how-unsupported-input-is-handled.
 
-# --- Dashboard: used by `concord run`; an app that embeds Concord has its own way in ---
+# --- Dashboard: used by `blackmetar run`; an app that embeds BlackMetaR has its own way in ---
 
 # Address of the REST API that dashboards connect to. Empty opens none.
 external-controller: ""
 #external-controller: 127.0.0.1:9090
+# Standalone only. HTTPS uses the certificate and key under `tls`.
+#external-controller-tls: 127.0.0.1:9443
+#external-controller-unix: controller.sock
+#external-controller-pipe: '\\.\pipe\blackmetar'
+# Serve an authenticated DNS-over-HTTPS endpoint on the configured HTTP API listeners.
+#external-doh-server: /dns-query
 
 # Password of that API. Set one whenever other devices can reach the address.
 secret: ""
@@ -140,12 +146,11 @@ external-controller-cors:
   # Let pages from public sites reach the API on a private address.
   allow-private-network: true
 
-# Directory with a dashboard, served at /ui/. Concord does not download one: see
+# Directory with a dashboard, served at /ui/. BlackMetaR does not download one: see
 # usage.md#dashboards.
 #external-ui: ui
 
 # Subdirectory of `external-ui` to serve.
-#external-ui: ui
 #external-ui-name: zashboard
 
 # --- Memory watchdog: see compatibility.md#deliberate-differences ---
@@ -154,7 +159,7 @@ external-controller-cors:
 # three keys below turns it on as well. macOS needs `memory-limit`.
 memory-watchdog: false
 
-# Memory Concord may use, in bytes. 0 goes by what the system has left.
+# Memory BlackMetaR may use, in bytes. 0 goes by what the system has left.
 memory-limit: 0
 #memory-limit: 209715200
 
@@ -183,7 +188,7 @@ dns:
   listen-routing-mark: 0
 
   # What an app gets when it asks for a name:
-  #   redir-host  the real address; Concord remembers its name, so domain rules still match
+  #   redir-host  the real address; BlackMetaR remembers its name, so domain rules still match
   #   fake-ip     a placeholder address at once; the name is looked up only when it is needed
   #   normal      the real address, and the name is not remembered
   enhanced-mode: redir-host
@@ -219,9 +224,12 @@ dns:
   #  - https://dns.google/dns-query  # DNS over HTTPS, port 443; http:// goes unencrypted
   #  - quic://dns.adguard-dns.com    # DNS over QUIC, port 853
   #  - system                        # the system's DNS servers
+  #  - dhcp://eth0                   # existing IPv4 DHCP lease: Linux networkd or Windows
   #  - rcode://refused               # asks nobody and answers with this code: success, refused,
   #                                  # name_error, server_failure, format_error, not_implemented
   #  - et://office                   # names of the EasyTier network the node `office` joined
+  #  - ts://tailscale                # joined mesh.tailscale node (also tailscale://tailscale)
+  #                                  # or ts://<mesh.tailscale.name> when an explicit name is set
   # Options follow a `#` and are joined with `&`. For udp, tcp, tls, quic, https and http servers
   # one of them may be a bare name, which says how to reach the server: a node, a group, a network
   # interface or RULES. Of several only the last counts, and it goes before `respect-rules`. The
@@ -400,6 +408,9 @@ tun:
   device: ""
   #device: utun9
 
+  # Desktop IPv6 interface prefixes when top-level `ipv6` is true. An empty list disables them.
+  #inet6-address: ["fdfe:dcba:9876::1/126"]
+
   # Largest packet of the interface, in bytes, 576 to 65535. 0 means 9000.
   mtu: 0
 
@@ -414,7 +425,7 @@ tun:
   # Windows stop DNS queries on other interfaces as well. No effect on macOS.
   strict-route: false
 
-  # DNS servers whose queries Concord answers itself, as `address:port`; `any` is every address, and
+  # DNS servers whose queries BlackMetaR answers itself, as `address:port`; `any` is every address, and
   # `tcp://` in front takes queries over TCP.
   dns-hijack: ["0.0.0.0:53"]
   #dns-hijack: ["any:53", "tcp://any:53"]
@@ -460,11 +471,16 @@ tun:
   include-uid: []
   exclude-uid: []
   #exclude-uid: [1000]
+  # Inclusive start:end ranges, in addition to single values. Requires Linux auto-route.
+  #include-uid-range: ["1000:1100"]
+  #exclude-uid-range: ["1040:1049"]
 
   # Leave out traffic from or to these ports.
   exclude-src-port: []
   exclude-dst-port: []
   #exclude-dst-port: [22]
+  #exclude-src-port-range: ["50000:50010"]
+  #exclude-dst-port-range: ["8000:8010"]
 
   # --- Redirection by the kernel; desktop Linux only, needs `auto-route` ---
 
@@ -513,6 +529,15 @@ sniffer:
   #    ports: [443, 8443]
   #  QUIC:
   #    ports: [443]
+  #  DNS:
+  #    ports: [53]
+  #  STUN:
+  #    ports: [3478]
+  #  NTP:
+  #    ports: [123]
+  #  BitTorrent:
+  #    ports: [6881-6889]
+  # The last four classify traffic for PROTOCOL rules without changing the destination.
 
   # Connect to the domain found rather than to the address the app asked for. When false the domain
   # is used only to match rules.
@@ -594,9 +619,11 @@ experimental:
 mesh:
   tailscale:
     enable: false
+    # Name of this joined node for explicit ts:// / tailscale:// DNS upstreams. Empty uses tailscale.
+    name: ""
     # Name of this device in the network. Empty uses the device's own.
     hostname: ""
-    # Key to join with. Without one, Concord gives a link to sign in with.
+    # Key to join with. Without one, BlackMetaR gives a link to sign in with.
     auth-key: ""
     #auth-key: tskey-auth-example
     # Server that runs the network, such as your own Headscale. Empty is Tailscale's.
@@ -620,7 +647,7 @@ mesh:
     interface-name: ""
     routing-mark: 0
     # Ports on this device the network may connect to; each leads to the same port on 127.0.0.1.
-    # `concord run` only. TCP port 1 cannot be used.
+    # `blackmetar run` only. TCP port 1 cannot be used.
     #inbound:
     #  tcp: [22, 8080]
     #  udp: [5353]
@@ -1223,6 +1250,19 @@ proxies:
     disable-mtu-discovery: false
     max-datagram-frame-size: 0
 
+  # SOCKS4 resolves targets locally to IPv4; SOCKS4a can send a hostname to the proxy.
+  # Both serve outbound TCP only and accept an optional username, not a password.
+  - name: socks4
+    type: socks4
+    server: server.example.com
+    port: 1080
+    username: ""
+  - name: socks4a
+    type: socks4a
+    server: server.example.com
+    port: 1080
+    username: ""
+
   # --- SOCKS5 and HTTP: also the TLS keys but `alpn`, `client-fingerprint` and `ech-opts` ---
 
   # socks5 ignores `sni` as well: the certificate must be for `server`, or for `name-cert-verify`.
@@ -1728,6 +1768,13 @@ proxy-providers:
       #dialer-proxy: direct
       #interface-name: en0
       #routing-mark: 6666
+      # Expressions run after the fixed overrides and name rewrites, in list order.
+      # Assignments (`=`), updates (`|=`), deletes, and supported operations may be chained with `|`.
+      # If any expression is unsupported, the provider supplies no nodes and reports a warning.
+      #override-expr:
+      #  - '.udp = true | .name |= upcase'
+      #  - '.interface-name = "en0"'
+      #  - 'del(.legacy-option)'
   local file:
     type: file                      # read from `path`, and again when the file changes
     path: ./providers/local.yaml
@@ -1830,13 +1877,16 @@ rule-providers:
     url: https://example.com/office.yaml
     # As in `proxy-providers`.
     path: ./rules/office.yaml
+    # If the local file cannot be loaded, read this entry from the home directory's BundleMRS.7z.
+    #path-in-bundle: rules/office.yaml
     interval: 86400                 # 0 when left out
     proxy: ""
     header: {}
     size-limit: 0
     # What it holds: domain for names, ipcidr for address ranges, classical for rules without a
-    # policy. How it is written: yaml, text, mrs (compact, not for classical) or domain-set (names
-    # as in Surge). Both are worked out from the content when left out.
+    # policy. How it is written: yaml, text, mrs (compact, not for classical), domain-set (names
+    # as in Surge), or srs (sing-box binary: exact/suffix domains and destination IP CIDRs only).
+    # Format and behavior are inferred when left out.
     behavior: domain
     format: yaml
     # Used until the first download succeeds.
@@ -1890,6 +1940,7 @@ rules:
   # --- By port and kind of traffic ---
   - DST-PORT,80/8080-8880,DIRECT                # `/` separates several, `-` makes a range
   - NETWORK,udp,Proxy                           # or tcp
+  - PROTOCOL,stun,Proxy                         # dns, stun, ntp or bittorrent; requires that sniffer
   - DSCP,4,DIRECT                               # 0 to 63; TPROXY over TCP only
 
   # --- By program; needs `find-process-mode` ---
@@ -1903,7 +1954,7 @@ rules:
   # --- By how it came in ---
   - IN-PORT,7890,Proxy
   # The protocol the client spoke, not the `type` of the listener: HTTP, HTTPS (through an HTTP
-  # port), SOCKS4, SOCKS5, SOCKS for both, REDIR, TPROXY, TUN, TUNNEL, INNER for Concord's own,
+  # port), SOCKS4, SOCKS5, SOCKS for both, REDIR, TPROXY, TUN, TUNNEL, INNER for BlackMetaR's own,
   # SHADOWSOCKS, SNELL, VMESS, VLESS, TROJAN, TUIC, HYSTERIA2, ANYTLS, MIERU, SHADOWQUIC, NAIVE,
   # TRUSTTUNNEL or MASQUE. For one listener, such as a `mixed` one, use IN-NAME.
   - IN-TYPE,SOCKS/HTTP/HTTPS,Proxy
@@ -1953,7 +2004,7 @@ sub-rules:
 
 # Further ports to take connections on, each with its own settings. The proxy protocols among them
 # make this device a server: see usage.md#running-as-a-server. Limits of each type: see
-# compatibility.md#partial-support. A key Concord does not know is not reported here, so check the
+# compatibility.md#partial-support. A key BlackMetaR does not know is not reported here, so check the
 # spelling.
 #
 # The first entries explain the keys many types share: every listener, TLS and what can take its
@@ -2009,6 +2060,9 @@ listeners:
     # both are left out.
     certificate: certs/server.crt
     private-key: certs/server.key
+    # vmess, vless and trojan can listen on V2Ray QUIC instead of TCP. Its TLS ALPN defaults to h3.
+    #network: quic
+    #alpn: [h3]
     # Ask clients for a certificate, and what to check it against, as a file or PEM text: the
     # authorities that issue them, or a client's own certificate if it is marked as an authority.
     #                        must send one   must be trusted by `client-auth-cert`
@@ -2244,6 +2298,32 @@ listeners:
     # How clients pad, as text in AnyTLS's own form. Empty uses the usual scheme.
     padding-scheme: ""
 
+  # --- Hysteria v1 (not Hysteria 2) ---
+
+  - name: hysteria-v1
+    type: hysteria
+    port: 10088
+    listen: 127.0.0.1
+    certificate: certs/server.crt
+    private-key: certs/server.key
+    users: {}
+    auth: ""
+    auth-str: sample-password
+    alpn: [hysteria]
+    protocol: udp
+    obfs-protocol: ""
+    obfs: ""
+    up: ""
+    down: ""
+    ignore-client-bandwidth: false
+    bbr-profile: standard
+    cwnd: 0
+    udp-mtu: 0
+    initial-stream-receive-window: 0
+    max-stream-receive-window: 0
+    initial-connection-receive-window: 0
+    max-connection-receive-window: 0
+
   # --- Hysteria 2: also the TLS keys and `mux-option` ---
 
   - name: hysteria2
@@ -2453,7 +2533,7 @@ tunnels:
 
 # Not in mihomo. Reads HTTP traffic, to rewrite it or run scripts on it:
 #   HTTPS                only of the hosts in `hostname`. The device must trust the certificate
-#                        authority Concord makes in the home directory.
+#                        authority BlackMetaR makes in the home directory.
 #   plain HTTP, port 80  of every host, once there is a rewrite, an answer or an HTTP script here
 #                        or in a module, or a URL-REGEX or USER-AGENT rule. Only hosts left out
 #                        with `-` are not read.

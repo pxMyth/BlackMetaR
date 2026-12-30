@@ -53,7 +53,7 @@ fn what_changes_where_traffic_goes_or_which_nodes_work_is_a_warning() {
                    - {name: b, type: socks5, server: 127.0.0.1, port: 1, dialer-proxy: ts}\n";
     assert_reported(chained, Level::Warning, "proxy_quarantined", "proxies.b");
     assert_reported(
-        "proxy-providers:\n  sub:\n    type: inline\n    override:\n      override-expr: ['.udp = true']\n",
+        "proxy-providers:\n  sub:\n    type: inline\n    override:\n      override-expr: ['.name |= ireduce']\n",
         Level::Warning,
         "provider_emptied",
         "proxy-providers.sub",
@@ -68,18 +68,12 @@ fn what_changes_where_traffic_goes_or_which_nodes_work_is_a_warning() {
 
 #[test]
 fn what_changes_how_dns_resolves_is_a_warning() {
-    let skipped = "dns:\n  nameserver: ['ts://node', 8.8.8.8]\n";
+    let skipped = "dns:\n  nameserver: ['ts://node:53', 8.8.8.8]\n";
     assert_reported(skipped, Level::Warning, "not_applied", "dns.nameserver[0]");
-    let dropped = "dns:\n  nameserver: ['ts://node']\n  fallback: [8.8.8.8]\n";
+    let dropped = "dns:\n  nameserver: ['ts://node:53']\n  fallback: [8.8.8.8]\n";
     assert_reported(dropped, Level::Warning, "not_applied", "dns.fallback");
     let dhcp = "dns:\n  enable: true\n  nameserver: ['dhcp://en0']\n";
-    let found = levels(dhcp);
-    assert!(
-        found
-            .iter()
-            .any(|(level, code, _)| (*level, *code) == (Level::Warning, "dhcp_as_system")),
-        "{found:?}"
-    );
+    assert!(levels(dhcp).is_empty());
     assert_reported(
         "hosts:\n  a.test: script:nope\n",
         Level::Warning,
@@ -89,15 +83,14 @@ fn what_changes_how_dns_resolves_is_a_warning() {
 }
 
 #[test]
-fn only_a_tun_key_that_moves_the_capture_scope_is_a_warning() {
+fn linux_tun_uid_ranges_apply_and_platform_specific_keys_are_info() {
     let text = "tun:\n  enable: true\n  exclude-uid-range: ['1:2']\n  \
                 include-package: [a.b]\n  exclude-package: [c.d]\n  include-android-user: [0]\n  \
                 dns-mode: fake\n";
-    assert_reported(
-        text,
-        Level::Warning,
-        "unsupported_key",
-        "tun.exclude-uid-range",
+    assert!(
+        !levels(text)
+            .iter()
+            .any(|entry| entry.2 == "tun.exclude-uid-range")
     );
     for path in [
         "tun.include-package",
@@ -149,16 +142,11 @@ fn a_mitm_rule_that_does_not_apply_is_a_warning() {
 
 #[test]
 fn what_changes_no_behaviour_is_info() {
-    let cases: [(&str, &'static str, &str); 11] = [
+    let cases: [(&str, &'static str, &str); 10] = [
         ("foo: bar\n", "unknown_key", "foo"),
         ("dns:\n  nope: 1\n", "unknown_key", "dns.nope"),
         ("iptables: {enable: true}\n", "unsupported_key", "iptables"),
         ("tls: {certificate: x}\n", "not_applied", "tls.certificate"),
-        (
-            "rule-providers:\n  cn: {type: http, behavior: domain, format: mrs, url: \"https://a.test/cn.mrs\", path: ./cn.mrs, path-in-bundle: x}\n",
-            "not_applied",
-            "rule-providers.cn.path-in-bundle",
-        ),
         (
             "dns: {fake-ip-ttl: -1}\n",
             "out_of_range",
@@ -233,12 +221,15 @@ fn a_node_option_read_differently_in_a_provider_is_info() {
 }
 
 #[test]
-fn tun_address_keys_warn_and_a_table_index_is_info() {
-    let text = "tun:\n  enable: true\n  inet6-address: ['fdfe::1/126']\n  \
-                loopback-address: ['10.7.0.1']\n  iproute2-table-index: 9\n";
-    for path in ["tun.inet6-address", "tun.loopback-address"] {
-        assert_reported(text, Level::Warning, "unsupported_key", path);
-    }
+fn tun_loopback_address_warns_and_a_table_index_is_info() {
+    let text =
+        "tun:\n  enable: true\n  loopback-address: ['10.7.0.1']\n  iproute2-table-index: 9\n";
+    assert_reported(
+        text,
+        Level::Warning,
+        "unsupported_key",
+        "tun.loopback-address",
+    );
     assert_reported(
         text,
         Level::Info,

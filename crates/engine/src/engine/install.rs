@@ -153,6 +153,7 @@ impl Saved {
             on_committed(Outcome::Installed {
                 general: &applied.general,
                 external_ui: applied.external_ui.as_ref(),
+                controller_endpoints: &applied.controller_endpoints,
             });
             engine.publish_standing();
         }

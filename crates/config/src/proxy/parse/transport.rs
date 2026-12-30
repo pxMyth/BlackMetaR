@@ -197,6 +197,29 @@ pub(super) fn transport(f: &mut Fields<'_>, network: &str) -> R<Transport> {
     Ok(transport)
 }
 
+pub(super) fn check_quic_tls(transport: &Transport, tls: &TlsOpts) -> R<()> {
+    if !matches!(transport, Transport::Quic) {
+        return Ok(());
+    }
+    if !tls.enabled {
+        return quarantine("V2Ray QUIC requires TLS");
+    }
+    if tls.is_reality() || tls.shadow_tls.is_some() || tls.jls.is_some() {
+        return quarantine("V2Ray QUIC does not support ShadowTLS, JLS, or REALITY");
+    }
+    if !matches!(tls.client_fingerprint.as_str(), "" | "none") {
+        return quarantine("V2Ray QUIC does not support 'client-fingerprint'");
+    }
+    if tls
+        .alpn
+        .iter()
+        .any(|proto| proto.is_empty() || proto.len() > usize::from(u8::MAX))
+    {
+        return quarantine("V2Ray QUIC ALPN names must contain 1 to 255 bytes");
+    }
+    Ok(())
+}
+
 fn network_transport(f: &mut Fields<'_>, network: &str) -> R<Transport> {
     let network = network.to_ascii_lowercase();
     if T2_NETWORKS.contains(&network.as_str()) {
@@ -235,8 +258,73 @@ fn network_transport(f: &mut Fields<'_>, network: &str) -> R<Transport> {
             Transport::Http(out)
         }
         "xhttp" => Transport::Xhttp(Box::new(xhttp_opts(f)?)),
+        "quic" => {
+            if f.raw("quic-opts").is_some_and(|opts| {
+                !opts.is_null() && !opts.as_object().is_some_and(|map| map.is_empty())
+            }) {
+                return quarantine(
+                    "V2Ray QUIC does not support 'quic-opts' (sing-box wire format)",
+                );
+            }
+            Transport::Quic
+        }
         _ => Transport::Tcp,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn quic_is_an_explicit_v2ray_transport() {
+        for protocol in ["vmess", "vless", "trojan"] {
+            let value = json!({"name": "q", "type": protocol, "server": "example.test", "port": 443,
+                "uuid": "b831381d-6324-4d53-ad4f-8cda48b30811", "cipher": "auto", "password": "test",
+                "tls": true, "network": "quic"});
+            let ProxyParse::Ok(def) =
+                parse_proxy(value.as_object().unwrap(), &Capabilities::full()).unwrap()
+            else {
+                panic!("QUIC {protocol} was not accepted");
+            };
+            let transport = match def.kind {
+                ProxyKind::Vmess(opts) => opts.transport,
+                ProxyKind::Vless(opts) => opts.transport,
+                ProxyKind::Trojan(opts) => opts.transport,
+                other => panic!("unexpected proxy kind {other:?}"),
+            };
+            assert_eq!(transport, Transport::Quic);
+        }
+    }
+
+    #[test]
+    fn quic_does_not_fall_back_to_tcp_or_ignore_extra_wire_options() {
+        for (extra, reason) in [
+            (json!({"tls": false}), "requires TLS"),
+            (json!({"flow": "xtls-rprx-vision"}), "VLESS flow"),
+            (
+                json!({"client-fingerprint": "chrome"}),
+                "client-fingerprint",
+            ),
+            (
+                json!({"quic-opts": {"security": "aes-128-gcm"}}),
+                "quic-opts",
+            ),
+        ] {
+            let mut value = json!({"name": "q", "type": "vless", "server": "example.test", "port": 443,
+                "uuid": "b831381d-6324-4d53-ad4f-8cda48b30811", "tls": true, "network": "quic"});
+            value
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            let parsed = parse_proxy(value.as_object().unwrap(), &Capabilities::full()).unwrap();
+            assert!(
+                matches!(parsed, ProxyParse::Quarantined { reason: warning, .. } if warning.contains(reason))
+            );
+        }
+    }
 }
 
 pub(super) fn shadow_tls_opts(mut o: Fields<'_>, node: &str) -> R<ShadowTlsOpts> {

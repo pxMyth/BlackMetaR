@@ -744,6 +744,42 @@ async fn oversized_proxy_provider_update_and_side_load_fail_with_limit_and_keep_
 }
 
 #[tokio::test]
+async fn an_http_refresh_over_the_override_expr_budget_keeps_the_previous_snapshot() {
+    const LIMIT: usize = 2048;
+    let rename = r#".name = "renamed""#;
+    let text = HTTP_PROVIDER.replace(
+        "    interval: 3600\n",
+        &format!(
+            "    interval: 3600\n    size-limit: {LIMIT}\n    override:\n      override-expr: ['{rename}']\n"
+        ),
+    );
+    let rig = Rig::new(&text);
+    let url = "http://sub.test/list";
+    let initial = "proxies:\n  - {name: o, type: http, server: a, port: 1}\n";
+    rig.fetcher.serve_with(url, 200, &[], initial);
+    let provider = rig.out.provider("p").unwrap();
+    provider.update().await.unwrap();
+    assert_eq!(names(&rig, "g"), ["renamed"]);
+    let version = provider.version();
+
+    let refresh = format!(
+        "proxies:\n  - {{name: n1, type: http, server: b.test, port: 80, note: '{}'}}\n",
+        "x".repeat(LIMIT / 2),
+    );
+    assert!(refresh.len() <= LIMIT);
+    rig.fetcher.serve_with(url, 200, &[], &refresh);
+    let err = provider.update().await.unwrap_err().to_string();
+    assert!(
+        err.contains("override.override-expr[0]")
+            && err.contains(&format!("length limit exceeded (limit {LIMIT} bytes)")),
+        "{err}"
+    );
+    assert_eq!(names(&rig, "g"), ["renamed"]);
+    assert_eq!(provider.version(), version);
+    assert_eq!(std::fs::read_to_string(provider.path()).unwrap(), initial);
+}
+
+#[tokio::test]
 async fn unconfigured_proxy_provider_enforces_default_64_mib_keeps_disk_emits_failed_and_cleans_temps()
  {
     use concord_common::budget::DEFAULT_RESOURCE_LIMIT;

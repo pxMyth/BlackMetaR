@@ -1,4 +1,6 @@
-use std::net::{IpAddr, SocketAddr};
+use std::ffi::CStr;
+use std::io;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use windows_sys::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, NO_ERROR};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
@@ -21,6 +23,7 @@ pub struct Adapter {
     pub up: bool,
     pub has_gateway: bool,
     pub dns: Vec<SocketAddr>,
+    dhcp_id: Option<String>,
 }
 
 unsafe fn address_of(address: &SOCKET_ADDRESS) -> Option<SocketAddr> {
@@ -52,7 +55,7 @@ fn is_site_local(ip: IpAddr) -> bool {
 }
 
 pub fn adapters() -> Vec<Adapter> {
-    read_adapters(false)
+    read_adapters(false, None)
 }
 
 pub fn subnets(adapters: &[Adapter]) -> Vec<Subnet> {
@@ -75,13 +78,13 @@ pub fn subnets(adapters: &[Adapter]) -> Vec<Subnet> {
 }
 
 pub fn local_addrs() -> Vec<IpAddr> {
-    read_adapters(true)
+    read_adapters(true, None)
         .into_iter()
         .flat_map(|adapter| adapter.info.addrs)
         .collect()
 }
 
-fn read_adapters(with_loopback: bool) -> Vec<Adapter> {
+fn read_adapters(with_loopback: bool, dhcp_for: Option<&str>) -> Vec<Adapter> {
     let flags = GAA_FLAG_INCLUDE_GATEWAYS | GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST;
     let mut size = 15_000u32;
     for _ in 0..4 {
@@ -138,9 +141,19 @@ fn read_adapters(with_loopback: bool) -> Vec<Adapter> {
                     }
                     server = node.Next.as_ref();
                 }
+                let name = wide_to_string(adapter.FriendlyName);
+                let dhcp_id = if dhcp_for == Some(name.as_str()) && !adapter.AdapterName.is_null() {
+                    // GetAdaptersAddresses supplies the NUL-terminated TCP/IP adapter ID.
+                    CStr::from_ptr(adapter.AdapterName.cast())
+                        .to_str()
+                        .ok()
+                        .map(str::to_owned)
+                } else {
+                    None
+                };
                 adapters.push(Adapter {
                     info: InterfaceInfo {
-                        name: wide_to_string(adapter.FriendlyName).into(),
+                        name: name.into(),
                         // 0 on an adapter without IPv4, whose IPv6 index stands.
                         index: match adapter.Anonymous1.Anonymous.IfIndex {
                             0 => adapter.Ipv6IfIndex,
@@ -152,12 +165,109 @@ fn read_adapters(with_loopback: bool) -> Vec<Adapter> {
                     up: adapter.OperStatus == IfOperStatusUp,
                     has_gateway: !adapter.FirstGatewayAddress.is_null(),
                     dns,
+                    dhcp_id,
                 });
             }
         }
         return adapters;
     }
     Vec::new()
+}
+
+pub fn dhcp_dns(interface: &str) -> io::Result<Vec<SocketAddr>> {
+    let adapter = read_adapters(false, Some(interface))
+        .into_iter()
+        .find(|adapter| adapter.info.name.as_ref() == interface)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "interface not found"))?;
+    let Some(id) = adapter.dhcp_id.filter(|_| adapter.up) else {
+        return Ok(Vec::new());
+    };
+    let key = format!(r"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\{id}");
+    let key: Vec<u16> = key.encode_utf16().chain([0]).collect();
+    let now = std::time::UNIX_EPOCH
+        .elapsed()
+        .unwrap_or_default()
+        .as_secs();
+    let expires = registry_dword(&key, "LeaseTerminatesTime")?;
+    if registry_dword(&key, "EnableDhcp")? != Some(1)
+        || !expires.is_some_and(|end| end == u32::MAX || u64::from(end) > now)
+    {
+        return Ok(Vec::new());
+    }
+    let address = registry_string(&key, "DhcpIPAddress")?.parse::<Ipv4Addr>();
+    if !address.is_ok_and(|ip| adapter.info.addrs.contains(&IpAddr::V4(ip))) {
+        return Ok(Vec::new());
+    }
+    Ok(registry_string(&key, "DhcpNameServer")?
+        .split(|c: char| c.is_ascii_whitespace() || c == ',')
+        .filter_map(|ip| ip.parse::<Ipv4Addr>().ok())
+        .map(|ip| SocketAddr::new(ip.into(), 53))
+        .collect())
+}
+
+#[link(name = "advapi32")]
+unsafe extern "system" {
+    fn RegGetValueW(
+        key: isize,
+        subkey: *const u16,
+        value: *const u16,
+        flags: u32,
+        kind: *mut u32,
+        data: *mut std::ffi::c_void,
+        size: *mut u32,
+    ) -> u32;
+}
+
+fn registry_value(key: &[u16], name: &str, flags: u32) -> io::Result<Vec<u8>> {
+    let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    let mut size = 0;
+    let read = |data, size| {
+        // SAFETY: both names are NUL-terminated; callers provide a null buffer for sizing or
+        // a writable buffer of the specified byte count. HKEY_LOCAL_MACHINE is predefined.
+        unsafe {
+            RegGetValueW(
+                0x8000_0002u32 as i32 as isize,
+                key.as_ptr(),
+                name.as_ptr(),
+                flags,
+                std::ptr::null_mut(),
+                data,
+                size,
+            )
+        }
+    };
+    let rc = read(std::ptr::null_mut(), &mut size);
+    if rc == windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND || size == 0 && rc == NO_ERROR {
+        return Ok(Vec::new());
+    }
+    if rc != NO_ERROR {
+        return Err(io::Error::from_raw_os_error(rc as i32));
+    }
+    let mut data = vec![0u8; size as usize];
+    let rc = read(data.as_mut_ptr().cast(), &mut size);
+    if rc == NO_ERROR {
+        data.truncate(size as usize);
+        Ok(data)
+    } else {
+        Err(io::Error::from_raw_os_error(rc as i32))
+    }
+}
+
+fn registry_dword(key: &[u16], name: &str) -> io::Result<Option<u32>> {
+    Ok(registry_value(key, name, 0x10)?
+        .try_into()
+        .ok()
+        .map(u32::from_le_bytes))
+}
+
+fn registry_string(key: &[u16], name: &str) -> io::Result<String> {
+    let data = registry_value(key, name, 0x02)?;
+    let wide: Vec<u16> = data
+        .chunks_exact(2)
+        .map(|b| u16::from_le_bytes([b[0], b[1]]))
+        .take_while(|&c| c != 0)
+        .collect();
+    String::from_utf16(&wide).map_err(io::Error::other)
 }
 
 pub fn system_dns(excluded: &[String]) -> Option<Vec<SocketAddr>> {

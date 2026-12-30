@@ -1369,7 +1369,7 @@ async fn direct_and_proxy_lookups_use_default_nameservers_when_system_names_only
     for (system, initiator) in [
         ("system", Initiator::Direct),
         ("system", Initiator::Proxy),
-        ("dhcp://en0", Initiator::Proxy),
+        ("dhcp://system", Initiator::Proxy),
     ] {
         let main = serve_udp(answer_with(Ipv4Addr::new(10, 0, 60, 1)), Duration::ZERO).await;
         let bootstrap = serve_udp(answer_with(Ipv4Addr::new(10, 0, 60, 2)), Duration::ZERO).await;
@@ -1391,6 +1391,108 @@ async fn direct_and_proxy_lookups_use_default_nameservers_when_system_names_only
         assert!(bootstrap.hits() > 0);
         assert_eq!(main.hits(), 0);
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dhcp_upstream_refreshes_and_never_dials_its_own_listener() {
+    use concord_common::sync::lock;
+    use concord_common::{SockOpts, SocketFactory};
+    use concord_platform::{Platform, Protection};
+    use std::sync::Mutex as StdMutex;
+
+    struct Lease(StdMutex<SocketAddr>);
+    #[async_trait]
+    impl Platform for Lease {
+        fn protect(&self, _: concord_common::RawSocket) -> Protection {
+            Protection::Protected
+        }
+        async fn find_owner(
+            &self,
+            _: &concord_common::FlowKey,
+        ) -> Option<concord_common::ProcessInfo> {
+            None
+        }
+        fn dhcp_dns(&self, interface: &str) -> io::Result<Vec<SocketAddr>> {
+            assert_eq!(interface, "Ethernet 2");
+            Ok(vec![*lock(&self.0)])
+        }
+    }
+
+    #[derive(Default)]
+    struct Dials(StdMutex<Vec<IpAddr>>);
+    #[async_trait]
+    impl SocketFactory for Dials {
+        async fn connect_tcp(
+            &self,
+            _: SocketAddr,
+            _: &SockOpts,
+        ) -> io::Result<tokio::net::TcpStream> {
+            unreachable!()
+        }
+        fn bind_udp(&self, peer: IpAddr, opts: &SockOpts) -> io::Result<tokio::net::UdpSocket> {
+            assert_eq!(opts.interface.as_deref(), Some("Ethernet 2"));
+            lock(&self.0).push(peer);
+            Err(io::ErrorKind::ConnectionRefused.into())
+        }
+    }
+
+    let listener: SocketAddr = "192.0.2.53:53".parse().unwrap();
+    let before: SocketAddr = "192.0.2.1:53".parse().unwrap();
+    let after: SocketAddr = "192.0.2.2:53".parse().unwrap();
+    let lease = Arc::new(Lease(StdMutex::new(before)));
+    let sockets = Arc::new(Dials::default());
+    let sink = Arc::new(Sink::default());
+    let mut deps = deps(&sink);
+    deps.sockets = sockets.clone();
+    deps.platform = lease.clone();
+    let mut cfg = config(&["dhcp://Ethernet%202#DIRECT".into()]);
+    cfg.respect_rules = true;
+    let resolver = crate::Resolver::replacing(
+        &cfg,
+        &Default::default(),
+        deps,
+        None,
+        Some(Arc::new(move || Some(listener))),
+    )
+    .unwrap();
+
+    let client = resolver
+        .clients
+        .iter()
+        .find(|client| client.address() == "dhcp://Ethernet 2")
+        .unwrap();
+    let exchange = || async {
+        let query = msg::build_query("dhcp.test", RecordType::A).unwrap();
+        client
+            .exchange(&query, Cx::new(Initiator::App))
+            .await
+            .unwrap_err()
+    };
+    let assert_only_dialed = |expected: IpAddr| {
+        let peers = std::mem::take(&mut *lock(&sockets.0));
+        assert!(
+            !peers.is_empty() && peers.iter().all(|&peer| peer == expected),
+            "{peers:?}"
+        );
+    };
+
+    assert_eq!(exchange().await.kind(), io::ErrorKind::ConnectionRefused);
+    assert_only_dialed(before.ip());
+    *lock(&lease.0) = after;
+    assert_eq!(exchange().await.kind(), io::ErrorKind::ConnectionRefused);
+    assert_only_dialed(before.ip());
+    tokio::time::advance(Duration::from_secs(6)).await;
+    assert_eq!(exchange().await.kind(), io::ErrorKind::ConnectionRefused);
+    assert_only_dialed(after.ip());
+    *lock(&lease.0) = listener;
+    resolver.reset_connections_and_clear_cache();
+    assert!(
+        exchange()
+            .await
+            .to_string()
+            .contains("no usable DHCPv4 DNS servers")
+    );
+    assert!(lock(&sockets.0).is_empty());
 }
 
 #[tokio::test]

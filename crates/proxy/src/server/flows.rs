@@ -62,7 +62,7 @@ pub(super) fn mux_cool(
 /// One request for `dst` over `stream`. What carries datagrams runs on `cx.tasks` for as
 /// long as the stream lasts. Unconsumed reserved destinations are rejected and closed
 /// before rule matching, as in sing-box (`route/route.go:59-68,92-101`).
-pub(super) fn tcp(
+pub(crate) fn tcp(
     stream: BoxStream,
     dst: Address,
     inbound: InboundInfo,

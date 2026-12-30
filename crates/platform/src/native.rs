@@ -83,6 +83,29 @@ impl Platform for NativePlatform {
         Some(netinfo::system_dns())
     }
 
+    #[cfg(any(linux_host, windows))]
+    fn dhcp_dns(&self, interface: &str) -> std::io::Result<Vec<SocketAddr>> {
+        let usable = || {
+            !sync::read(&self.excluded)
+                .iter()
+                .any(|name| name == interface)
+        };
+        if !usable() {
+            return Ok(Vec::new());
+        }
+        let mut servers = netinfo::dhcp_dns(interface)?;
+        if !usable() {
+            return Ok(Vec::new());
+        }
+        #[cfg(linux_host)]
+        {
+            let tun = sync::read(&self.tun_dns);
+            servers.retain(|server| !tun.contains(&server.ip()));
+        }
+        servers.retain(|server| crate::is_global_unicast(server.ip()));
+        Ok(servers)
+    }
+
     fn is_local_ip(&self, ip: IpAddr) -> bool {
         self.tables().is_local_ip(ip)
     }

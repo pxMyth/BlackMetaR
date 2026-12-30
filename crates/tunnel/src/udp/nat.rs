@@ -350,7 +350,12 @@ fn deliver_at(
     }
 }
 
-fn prepare_flow_state(runtime: &Runtime, meta: FlowMeta) -> Option<(FlowState, Option<QuicPlan>)> {
+fn prepare_flow_state(
+    runtime: &Runtime,
+    meta: FlowMeta,
+    first_packet: &[u8],
+    quic: bool,
+) -> Option<(FlowState, Option<QuicPlan>)> {
     let mut state = FlowState::new(meta);
     if !state.valid() {
         tracing::warn!(
@@ -365,11 +370,20 @@ fn prepare_flow_state(runtime: &Runtime, meta: FlowMeta) -> Option<(FlowState, O
         return None;
     }
 
-    let plan = runtime
-        .sniffer
-        .enabled()
-        .then(|| runtime.sniffer.plan_udp(&state.sniff_target()))
-        .flatten();
+    let plan = if runtime.sniffer.enabled() {
+        if !quic {
+            runtime
+                .sniffer
+                .sniff_udp_protocol(first_packet, &mut state.sniff_target());
+        }
+        if state.sniffed_protocol.is_none() {
+            runtime.sniffer.plan_udp(&state.sniff_target())
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     Some((state, plan))
 }
 
@@ -395,11 +409,11 @@ fn start_flow(
     payload: UdpPayload<'_>,
     reply: Arc<dyn UdpReply>,
 ) {
-    let Some((state, plan)) = prepare_flow_state(&runtime, meta) else {
+    let quic = opens_quic(payload.as_slice());
+    let Some((state, plan)) = prepare_flow_state(&runtime, meta, payload.as_slice(), quic) else {
         return;
     };
     let idle = idle_for(id.dst.port(), payload.as_slice());
-    let quic = opens_quic(payload.as_slice());
     let slot = inner
         .nat
         .get_or_create_flow(id.clone(), move || build_flow(inner, plan, idle));
@@ -520,6 +534,77 @@ pub(super) async fn finish_sniffing(flow: &Flow, state: &mut FlowState) {
         flow.idle
             .store(idle::seconds(idle::QUIC_IDLE), Ordering::Relaxed);
         outcome.apply(&mut state.sniff_target());
+    }
+}
+
+#[cfg(test)]
+mod protocol_tests {
+    use concord_common::meta::SniffedProtocol;
+    use concord_common::{InboundInfo, InboundKind, Network, TunnelMode};
+
+    use super::*;
+    use crate::runtime::LiveOptions;
+    use crate::sniff::{Dispatcher, DispatcherConfig, SnifferEntry, SnifferKind};
+    use crate::udp::tests::{
+        inner,
+        lifecycle::{GateOutbound, profile_of, test_runtime_with_profile},
+    };
+
+    #[tokio::test]
+    async fn only_a_valid_first_datagram_matches_a_protocol_rule() {
+        let (tunnel, inner) = inner();
+        let dst = Address::new("198.51.100.53", 5353);
+        let query = b"\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x07example\x04test\x00\x00\x01\x00\x01";
+        let profile = profile_of("rules: ['PROTOCOL,DNS,DIRECT', 'MATCH,DIRECT']");
+        let live = LiveOptions {
+            mode: TunnelMode::Rule,
+            ..Default::default()
+        };
+        for (enabled, bytes, expected) in [
+            (true, query.as_slice(), Some(SniffedProtocol::Dns)),
+            (true, &query[..query.len() - 1], None),
+            (false, query.as_slice(), None),
+        ] {
+            let runtime = test_runtime_with_profile(
+                &tunnel,
+                &inner,
+                GateOutbound::node("DIRECT", true),
+                Dispatcher::new(DispatcherConfig {
+                    enable: enabled,
+                    parse_pure_ip: true,
+                    sniffers: vec![SnifferEntry {
+                        kind: SnifferKind::Classify(SniffedProtocol::Dns),
+                        ports: vec![(5353, 5353)],
+                        override_dest: true,
+                    }],
+                    ..Default::default()
+                }),
+                profile.clone(),
+            );
+            let meta = FlowMeta {
+                network: Network::Udp,
+                inbound: InboundInfo::new(InboundKind::Socks5),
+                src: "192.0.2.100:10000".parse().unwrap(),
+                dst: dst.clone(),
+                dscp: 0,
+            };
+            let (mut state, plan) = prepare_flow_state(&runtime, meta, bytes, false).unwrap();
+            assert!(plan.is_none());
+            assert_eq!(state.route_state().sniffed_protocol, expected);
+            assert!(state.rule_host().is_none());
+            let decision = route(&mut state, &runtime, &live, Touch::No).await.unwrap();
+            let rule = decision.rule.as_ref().unwrap();
+            let expected_rule = if expected.is_some() {
+                ("Protocol", "dns")
+            } else {
+                ("Match", "")
+            };
+            assert_eq!(
+                (rule.type_name.as_ref(), rule.payload.as_ref()),
+                expected_rule
+            );
+            assert_eq!(decision.aim(&state), dst);
+        }
     }
 }
 

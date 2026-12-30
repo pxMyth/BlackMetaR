@@ -456,6 +456,7 @@ pub(crate) struct PublishedView {
     pub(crate) status: ViewStatus,
     pub(crate) snapshot: Arc<Snapshot>,
     pub(crate) remembered_suffixes: Arc<Vec<String>>,
+    pub(crate) dns_name: String,
 }
 
 impl PublishedView {
@@ -675,6 +676,7 @@ mod tests {
                         status: ViewStatus::Digest,
                         snapshot: snapshot.clone(),
                         remembered_suffixes: Arc::new(vec!["remembered.test".into()]),
+                        dns_name: "tailscale".into(),
                     };
                     let told = ["a.remembered.test", "before.test", "other.test"]
                         .iter()

@@ -36,6 +36,7 @@ pub mod server;
 mod shadowquic;
 mod smux;
 mod snell;
+mod socks4;
 mod socks5;
 mod ss;
 mod ssh;

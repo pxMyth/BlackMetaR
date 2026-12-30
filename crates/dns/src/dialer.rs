@@ -99,6 +99,7 @@ pub(crate) async fn passing<T>(
 pub(crate) enum Via {
     Direct,
     Named(String),
+    Interface(Arc<str>),
     Rules,
 }
 
@@ -281,6 +282,7 @@ impl Connector {
                 Some(policy) => policy.to_string(),
                 None => return Ok(None),
             },
+            Via::Interface(_) => return Ok(None),
             Via::Rules => RESPECT_RULES.to_string(),
             Via::Named(name) => name.clone(),
         };
@@ -302,7 +304,9 @@ impl Connector {
 
     /// The query's dialer through the tunnel, if any of its sockets can go that way.
     fn dialer(&self) -> Dialer {
-        if matches!(self.via, Via::Direct) && self.shared.mesh.is_none() {
+        if matches!(self.via, Via::Interface(_))
+            || (matches!(self.via, Via::Direct) && self.shared.mesh.is_none())
+        {
             return None;
         }
         self.shared.dialer.upgrade().map(UpstreamTunnel::begin)
@@ -310,8 +314,10 @@ impl Connector {
 
     fn opts(&self) -> SockOpts {
         let mut opts = self.shared.sock_opts.clone();
-        if let Via::Named(name) = &self.via {
-            opts.interface = Some(Arc::from(name.as_str()));
+        match &self.via {
+            Via::Named(name) => opts.interface = Some(Arc::from(name.as_str())),
+            Via::Interface(name) => opts.interface = Some(Arc::clone(name)),
+            _ => {}
         }
         opts
     }

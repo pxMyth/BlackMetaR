@@ -316,7 +316,9 @@ impl Mesh {
             gen_env: gen_env.clone(),
             lease,
         });
-        let (start_res, start_deferred) = spec.slot().apply_deferred(start);
+        let (start_res, start_deferred) = spec
+            .slot()
+            .apply_deferred_named(start, spec.mesh_config().dns_name());
         let deferreds = std::iter::once(start_deferred).chain(deferreds);
         let ApplyResult::Started { generation } = start_res else {
             drop(current);
@@ -759,6 +761,7 @@ mod tests {
             status: crate::slot_view::ViewStatus::Simple(MeshState::Stopped, String::new()),
             snapshot: Arc::new(Snapshot::default()),
             remembered_suffixes: remembered.clone(),
+            dns_name: "tailscale".into(),
         };
         assert_eq!(empty.judge_addr(pub_ip), AddrVerdict::NotMine);
         let shown = digest(
@@ -784,6 +787,7 @@ mod tests {
             status: crate::slot_view::ViewStatus::Digest,
             snapshot: snap.clone(),
             remembered_suffixes: remembered.clone(),
+            dns_name: "tailscale".into(),
         };
         assert!(matches!(live.judge_addr(peer_ip), AddrVerdict::Dial(_)));
         assert_eq!(live.judge_addr(pub_ip), AddrVerdict::NotMine);
@@ -807,6 +811,7 @@ mod tests {
             status: crate::slot_view::ViewStatus::Simple(MeshState::Stopped, String::new()),
             snapshot: Arc::new(exit_snap),
             remembered_suffixes: remembered,
+            dns_name: "tailscale".into(),
         };
         assert_eq!(refused.judge_addr(peer_ip), AddrVerdict::Refuse);
         assert_eq!(refused.judge_addr(pub_ip), AddrVerdict::NotMine);
@@ -3733,9 +3738,10 @@ mod tests {
                 }));
                 TestNode::new(state).ready()
             })?;
+            launch.bridge.runs_on(&["100.64.0.1"]);
             launch
                 .bridge
-                .shows(r#"{"state":"Running","self":{"id":"s"}}"#);
+                .shows(r#"{"state":"Running","self":{"id":"s","addrs":["100.64.0.1"]}}"#);
             Some(launch)
         });
 
@@ -3810,6 +3816,7 @@ mod tests {
                 }));
                 TestNode::new(state).ready()
             })?;
+            launch.bridge.runs_on(&["100.64.0.1"]);
             launch.bridge.shows(
                 &json!({
                     "state": "Running",
@@ -3962,6 +3969,7 @@ mod tests {
                 }));
                 TestNode::new(state).ready()
             })?;
+            launch.bridge.runs_on(&["100.64.0.1"]);
             launch.bridge.shows(
                 &json!({
                     "state": "Running",
@@ -4065,7 +4073,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn mesh_control_rejects_calls_before_running_view_is_published() {
+    async fn mesh_control_does_not_report_running_before_the_stack_is_ready() {
         let tracked = crate::testing::Tracked::new();
         let bridge_holder: Arc<Mutex<Option<Arc<crate::tunnel::Bridge>>>> =
             Arc::new(Mutex::new(None));
@@ -4110,6 +4118,7 @@ mod tests {
         .unwrap();
 
         let bridge = lock(&bridge_holder).as_ref().unwrap().clone();
+        bridge.shows(r#"{"state":"Running","self":{"id":"s","addrs":["100.64.0.1"]}}"#);
         assert_eq!(mesh.status().await.state, MeshState::Starting);
         assert_eq!(
             mesh.logout().await.unwrap_err().kind(),
@@ -4126,15 +4135,35 @@ mod tests {
             io::ErrorKind::NotConnected
         );
 
-        bridge.shows(r#"{"state":"Running","self":{"id":"s"}}"#);
-        assert_eq!(mesh.status().await.state, MeshState::Running);
-        mesh.logout().await.unwrap();
+        let mut changes = mesh.changes();
+        bridge.runs_on(&["100.64.0.1"]);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                changes.changed().await.unwrap();
+                if mesh.status().await.state == MeshState::Running {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("the ready stack did not publish Running");
         mesh.ping(
             "100.64.0.2".parse().unwrap(),
             tokio::time::Instant::now() + Duration::from_secs(1),
         )
         .await
         .unwrap();
+        mesh.logout().await.unwrap();
+        assert_eq!(
+            mesh.ping(
+                "100.64.0.2".parse().unwrap(),
+                tokio::time::Instant::now() + Duration::from_secs(1),
+            )
+            .await
+            .unwrap_err()
+            .kind(),
+            io::ErrorKind::NotConnected
+        );
 
         mesh.stop().await;
         tracked.token.cancel();

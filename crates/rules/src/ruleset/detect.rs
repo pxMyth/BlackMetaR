@@ -7,7 +7,7 @@ use concord_common::cidr::IpCidrSet;
 use super::convert::{BareLine, YamlDocument};
 use super::{
     Behavior, Body, CompileSetError, Format, ParsedRuleSet, RuleSet, RuleSetError, SetInfo,
-    convert, insert_domain, lines,
+    convert, insert_domain, lines, srs,
 };
 use crate::domain_set::DomainSetBuilder;
 use crate::mrs;
@@ -15,6 +15,9 @@ use crate::program::CompileEnv;
 
 /// The format of the content, with the entries when telling it took reading them all.
 fn read_format(bytes: &[u8]) -> Result<(Format, Option<Vec<String>>), RuleSetError> {
+    if srs::has_magic(bytes) {
+        return Ok((Format::Srs, None));
+    }
     if mrs::is_zstd(bytes) {
         return Ok((Format::Mrs, None));
     }
@@ -71,7 +74,7 @@ pub(super) fn rule_set_entries(bytes: &[u8]) -> Result<(Format, Vec<String>), Co
         return Ok((format, entries));
     }
     let entries = match format {
-        Format::Mrs => Vec::new(),
+        Format::Mrs | Format::Srs => Vec::new(),
         Format::Yaml => lines::yaml_items(bytes)
             .map_err(|_| CompileSetError::Invalid)?
             .map(Cow::into_owned)
@@ -166,21 +169,27 @@ impl RuleSet {
         format: Option<Format>,
         bytes: &[u8],
         env: &CompileEnv,
-        mrs_inflate_limit: u64,
+        inflate_limit: u64,
     ) -> Result<ParsedRuleSet, RuleSetError> {
         let (format, entries) = match format {
-            Some(format) => (format, None),
+            Some(format) => {
+                srs::check_format(format, bytes)?;
+                (format, None)
+            }
             None => read_format(bytes)?,
         };
+        if format == Format::Srs {
+            return srs::parse(behavior, bytes, inflate_limit);
+        }
         let behavior = behavior.or((format == Format::DomainSet).then_some(Behavior::Domain));
         let mut parsed = match (behavior, entries) {
             (Some(behavior), Some(entries)) => Self::from_entries(behavior, &entries, env),
             (Some(behavior), None) => {
-                Self::parse_bounded(behavior, format, bytes, env, mrs_inflate_limit)?
+                Self::parse_bounded(behavior, format, bytes, env, inflate_limit)?
             }
             (None, Some(entries)) => of_entries(|| entries.iter(), env),
             (None, None) if format == Format::Mrs => {
-                let file = mrs::decode_any_bounded(bytes, mrs_inflate_limit)?;
+                let file = mrs::decode_any_bounded(bytes, inflate_limit)?;
                 Self::from_mrs(file)
             }
             (None, None) if format == Format::Yaml => {
@@ -219,6 +228,9 @@ impl RuleSet {
             Some(format) => format,
             None => read_format(source).ok()?.0,
         };
+        if format == Format::Srs || srs::has_magic(source) {
+            return None;
+        }
         let file =
             mrs::decode_bounded(compiled, mrs::MrsBehavior::Domain, mrs_inflate_limit).ok()?;
         let mut parsed = Self::from_mrs(file);
@@ -230,10 +242,28 @@ impl RuleSet {
 /// The behavior and format a provider that declares neither gets for `bytes`.
 pub fn inspect_rule_set(bytes: &[u8], allow_empty: bool) -> Result<SetInfo, CompileSetError> {
     let (format, entries) = rule_set_entries(bytes)?;
-    if format == Format::Mrs {
-        return convert::inspect_mrs(bytes);
+    match format {
+        Format::Mrs => convert::inspect_mrs(bytes),
+        Format::Srs => {
+            use concord_common::budget::DEFAULT_MRS_INFLATE_LIMIT;
+
+            let parsed = srs::parse(None, bytes, DEFAULT_MRS_INFLATE_LIMIT).map_err(|err| {
+                if let RuleSetError::Srs(crate::error::FormatError::Budget(exceeded)) = err {
+                    CompileSetError::Budget(exceeded)
+                } else {
+                    CompileSetError::InvalidSrs
+                }
+            })?;
+            if parsed.set.count() == 0 && !allow_empty {
+                return Err(CompileSetError::Empty);
+            }
+            Ok(SetInfo {
+                behavior: parsed.set.behavior(),
+                format,
+            })
+        }
+        _ => convert::inspect_entries(format, &entries, allow_empty),
     }
-    convert::inspect_entries(format, &entries, allow_empty)
 }
 
 #[cfg(test)]

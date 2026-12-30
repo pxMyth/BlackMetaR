@@ -1311,17 +1311,23 @@ mod tests {
             start: 1000,
             end: 1999,
         }];
-        o.exclude_dst_port = vec![IdRange { start: 22, end: 22 }];
+        o.exclude_src_port = vec![IdRange {
+            start: 5353,
+            end: 5355,
+        }];
+        o.exclude_dst_port = vec![IdRange { start: 22, end: 24 }];
         o.exclude_interface = vec!["docker0".into()];
         let rules = rules(&o);
         assert_eq!(rules[0].uid_range, Some((1000, 1999)));
-        assert_eq!(rules[0].action, RuleAction::Goto(9010));
-        assert_eq!(rules[0].priority, RulePriority::Fixed(9000));
-        assert_eq!(rules[1].dport, Some((22, 22)));
-        assert_eq!(rules[1].priority, RulePriority::Fixed(9000));
-        assert_eq!(rules[2].iif.as_deref(), Some("docker0"));
-        assert_eq!(rules[2].priority, RulePriority::Fixed(9001));
-        assert_eq!(rules[3].priority, RulePriority::Fixed(9002));
+        assert_eq!(rules[1].sport, Some((5353, 5355)));
+        assert_eq!(rules[2].dport, Some((22, 24)));
+        for rule in &rules[..3] {
+            assert_eq!(rule.action, RuleAction::Goto(9010));
+            assert_eq!(rule.priority, RulePriority::Fixed(9000));
+        }
+        assert_eq!(rules[3].iif.as_deref(), Some("docker0"));
+        assert_eq!(rules[3].priority, RulePriority::Fixed(9001));
+        assert_eq!(rules[4].priority, RulePriority::Fixed(9002));
         assert!(rules.iter().all(|rule| rule.family == Family::V4));
     }
 

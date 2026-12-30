@@ -18,7 +18,9 @@ pub(crate) fn apply_traffic(status: &mut MeshStatus, counts: &[Traffic]) {
 }
 
 fn stamp(at: Option<OffsetDateTime>) -> i64 {
-    at.map_or(0, |at| at.unix_timestamp() * 1000)
+    at.map_or(0, |at| {
+        at.unix_timestamp() * 1000 + i64::from(at.millisecond())
+    })
 }
 
 fn peer(peer: &DigestPeer) -> MeshPeer {
@@ -59,13 +61,21 @@ impl PublishedView {
                 error: error.clone(),
                 ..Default::default()
             },
-            ViewStatus::Digest => status(&self.snapshot.digest, None),
+            ViewStatus::Digest => {
+                let mut status = status(&self.snapshot.digest, None);
+                if status.state == MeshState::Running && !self.is_controllable() {
+                    status.state = MeshState::Starting;
+                }
+                status
+            }
             ViewStatus::Login(login) => status(&self.snapshot.digest, Some(login)),
         }
     }
 
     pub(crate) fn is_controllable(&self) -> bool {
-        matches!(self.status, ViewStatus::Digest) && self.snapshot.state() == MeshState::Running
+        matches!(self.status, ViewStatus::Digest)
+            && self.ready_stack_id.is_some()
+            && self.snapshot.state() == MeshState::Running
     }
 }
 
@@ -126,7 +136,7 @@ mod tests {
         assert_eq!(own.name, "laptop");
         assert_eq!(own.key_expiry, 1_796_212_800_000);
         assert_eq!(status.exit_node, "b");
-        assert_eq!(status.peers[0].last_seen, 1_796_214_896_000);
+        assert_eq!(status.peers[0].last_seen, 1_796_214_896_789);
         assert_eq!(status.peers[0].key_expiry, 0);
         assert_eq!(status.peers[1].last_seen, 0);
         assert!(status.peers[1].exit_option && status.peers[1].online);

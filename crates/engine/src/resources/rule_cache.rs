@@ -156,6 +156,7 @@ mod tests {
                 path: "p.list".into(),
             },
             fallback: Vec::new(),
+            path_in_bundle: None,
             from_module: false,
             raw: Default::default(),
         }

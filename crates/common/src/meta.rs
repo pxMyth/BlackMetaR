@@ -20,6 +20,7 @@ pub enum InboundKind {
     Vless,
     Trojan,
     Tuic,
+    Hysteria,
     Hysteria2,
     Hysteria2Realm,
     AnyTls,
@@ -33,7 +34,7 @@ pub enum InboundKind {
 }
 
 impl InboundKind {
-    pub const ALL: [InboundKind; 24] = [
+    pub const ALL: [InboundKind; 25] = [
         InboundKind::Http,
         InboundKind::Https,
         InboundKind::Socks4,
@@ -48,6 +49,7 @@ impl InboundKind {
         InboundKind::Vless,
         InboundKind::Trojan,
         InboundKind::Tuic,
+        InboundKind::Hysteria,
         InboundKind::Hysteria2,
         InboundKind::Hysteria2Realm,
         InboundKind::AnyTls,
@@ -77,6 +79,7 @@ impl InboundKind {
             InboundKind::Vless => "Vless",
             InboundKind::Trojan => "Trojan",
             InboundKind::Tuic => "Tuic",
+            InboundKind::Hysteria => "Hysteria",
             InboundKind::Hysteria2 => "Hysteria2",
             InboundKind::Hysteria2Realm => "Hysteria2Realm",
             InboundKind::AnyTls => "AnyTLS",
@@ -107,6 +110,7 @@ impl InboundKind {
             InboundKind::Vless => "VLESS",
             InboundKind::Trojan => "TROJAN",
             InboundKind::Tuic => "TUIC",
+            InboundKind::Hysteria => "HYSTERIA",
             InboundKind::Hysteria2 => "HYSTERIA2",
             InboundKind::Hysteria2Realm => "HYSTERIA2-REALM",
             InboundKind::AnyTls => "ANYTLS",
@@ -228,6 +232,7 @@ impl FlowMeta {
             | InboundKind::Vless
             | InboundKind::Trojan
             | InboundKind::Tuic
+            | InboundKind::Hysteria
             | InboundKind::Hysteria2
             | InboundKind::Hysteria2Realm
             | InboundKind::AnyTls
@@ -273,9 +278,40 @@ pub struct HttpFacts {
     pub user_agent: Option<Box<str>>,
 }
 
+/// An application protocol identified without deriving a new destination.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SniffedProtocol {
+    Dns,
+    Stun,
+    Ntp,
+    BitTorrent,
+}
+
+impl SniffedProtocol {
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            name if name.eq_ignore_ascii_case("dns") => Some(Self::Dns),
+            name if name.eq_ignore_ascii_case("stun") => Some(Self::Stun),
+            name if name.eq_ignore_ascii_case("ntp") => Some(Self::Ntp),
+            name if name.eq_ignore_ascii_case("bittorrent") => Some(Self::BitTorrent),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Dns => "dns",
+            Self::Stun => "stun",
+            Self::Ntp => "ntp",
+            Self::BitTorrent => "bittorrent",
+        }
+    }
+}
+
 /// Filled in as routing progresses, each item computed at most once.
 #[derive(Clone, Debug, Default)]
 pub struct RouteState {
+    pub sniffed_protocol: Option<SniffedProtocol>,
     pub host: Option<Host>,
     /// The name the flow was dialed by, when `host` is the one sniffed from it instead.
     pub dialed: Option<Host>,

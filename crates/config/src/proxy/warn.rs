@@ -89,6 +89,8 @@ impl<'a> Noted<'a> {
             | ProxyKind::Reject(_)
             | ProxyKind::Dns(_)
             | ProxyKind::Rematch(_)
+            | ProxyKind::Socks4(_)
+            | ProxyKind::Socks4a(_)
             | ProxyKind::Ssr(_)
             | ProxyKind::Mieru(_)
             | ProxyKind::Ssh(_)
@@ -150,6 +152,9 @@ fn udp_unavailable(def: &ProxyDef) -> Option<&'static str> {
         return None;
     }
     match &def.kind {
+        ProxyKind::Socks4(_) | ProxyKind::Socks4a(_) => {
+            Some("this SOCKS version has no UDP relay, so the node carries TCP only")
+        }
         ProxyKind::Masque(o) if o.network == MasqueNetwork::H3L4Proxy => {
             Some("udp is not available with network h3-l4proxy, so the node carries TCP only")
         }

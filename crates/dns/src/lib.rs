@@ -35,7 +35,7 @@ pub use fakeip::FakeIpPool;
 pub use hosts::Hosted;
 pub use lru::LruCache;
 pub use matchers::{domain_matchers, ip_matchers};
-pub use msg::{Admission, admit};
+pub use msg::{Admission, admit, is_standard_query};
 pub use query::{QueryError, QueryView, QuestionView, RecordView};
 
 #[derive(Debug, thiserror::Error)]

@@ -146,6 +146,7 @@ impl Engine {
         let ports = peer_ports::Source::of(standalone, &plan.inbound);
         let base = candidate::Base {
             standalone,
+            reads_controller: loads_controller,
             patch: &plan.patch,
             selections: &selections,
             options: &plan.options,
@@ -472,7 +473,9 @@ fn keep_controller(next: &mut Applied, current: Option<&Applied>) {
         general.external_controller.clear();
         general.secret.clear();
         general.external_controller_cors = Default::default();
+        general.controller_listeners = Default::default();
         next.external_ui = None;
+        next.controller_endpoints = Default::default();
         return;
     };
     let kept = &current.general;
@@ -481,9 +484,14 @@ fn keep_controller(next: &mut Applied, current: Option<&Applied>) {
         .clone_from(&kept.external_controller);
     general.secret.clone_from(&kept.secret);
     general
+        .controller_listeners
+        .clone_from(&kept.controller_listeners);
+    general
         .external_controller_cors
         .clone_from(&kept.external_controller_cors);
     next.external_ui.clone_from(&current.external_ui);
+    next.controller_endpoints
+        .clone_from(&current.controller_endpoints);
 }
 
 /// What an apply keeps of the config in force.

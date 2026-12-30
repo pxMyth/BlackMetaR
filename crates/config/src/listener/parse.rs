@@ -6,6 +6,7 @@ use indexmap::IndexMap;
 use serde_json::Value;
 
 mod anytls;
+mod hysteria;
 mod jls;
 mod masque;
 mod masquerade;
@@ -18,9 +19,11 @@ mod shadowquic;
 mod snell;
 mod trusttunnel;
 mod unsupported;
+mod v2ray_quic;
 mod xhttp;
 
 use self::anytls::anytls_server;
+use self::hysteria::hysteria_server;
 use self::jls::jls;
 use self::masque::masque_server;
 use self::mieru::mieru_server;
@@ -43,34 +46,6 @@ use crate::lenient::{Fields, Ignored};
 use crate::net::parse_port_ranges;
 use crate::privileged_port;
 use crate::report::{Cause, Kind, LoadReport, Notice, Platform, SubjectKind};
-
-/// Every `type` mihomo's `listener/parse.go` knows, and `masque`, which it does not. Those
-/// this core does not serve yet are skipped with a warning rather than refused, since a listener
-/// left closed changes no route.
-pub const LISTENER_TYPES: &[&str] = &[
-    "socks",
-    "http",
-    "tproxy",
-    "redir",
-    "mixed",
-    "tunnel",
-    "tun",
-    "shadowsocks",
-    "snell",
-    "vmess",
-    "vless",
-    "trojan",
-    "hysteria2",
-    "hysteria2-realm",
-    "tuic",
-    "shadowquic",
-    "naive",
-    "anytls",
-    "mieru",
-    "sudoku",
-    "trusttunnel",
-    "masque",
-];
 
 const UNSUPPORTED_TYPES: &[&str] = &["tun", "sudoku"];
 
@@ -351,35 +326,40 @@ fn parse_listener(map: &Map, platform: Platform) -> R<(ListenerDef, Vec<Ignored>
     if let Some(key) = unsupported::blocked_option(&mut f) {
         return skip(format!("option '{key}' is not supported by this core"));
     }
-    let kind = match type_name.as_str() {
-        "http" => ListenerKind::Http(proxy_server(&mut f, false)?),
-        "socks" => ListenerKind::Socks(proxy_server(&mut f, true)?),
-        "mixed" => ListenerKind::Mixed(proxy_server(&mut f, true)?),
-        "redir" => ListenerKind::Redir,
-        "tproxy" => ListenerKind::TProxy {
-            udp: f.opt_bool("udp")?.unwrap_or(true),
-        },
-        "tunnel" => tunnel_listener(&mut f)?,
-        "shadowsocks" => ListenerKind::Shadowsocks(ss_server(&mut f)?),
-        "snell" => ListenerKind::Snell(snell_server(&mut f)?),
-        "vmess" => ListenerKind::Vmess(vmess_server(&mut f)?),
-        "vless" => ListenerKind::Vless(vless_server(&mut f)?),
-        "trojan" => ListenerKind::Trojan(trojan_server(&mut f)?),
-        "hysteria2" => ListenerKind::Hysteria2(hysteria2_server(&mut f)?),
-        "hysteria2-realm" => ListenerKind::Hysteria2Realm(hysteria2_realm_server(&mut f)?),
-        "anytls" => ListenerKind::AnyTls(anytls_server(&mut f)?),
-        "mieru" => ListenerKind::Mieru(mieru_server(&mut f, &binds)?),
-        "shadowquic" => ListenerKind::ShadowQuic(Box::new(shadowquic_server(&mut f)?)),
-        "naive" => ListenerKind::Naive(naive_server(&mut f, &binds)?),
-        "trusttunnel" => ListenerKind::TrustTunnel(trusttunnel_server(&mut f)?),
-        "masque" => ListenerKind::Masque(masque_server(&mut f)?),
-        "tuic" => {
-            let tls = quic_tls(&mut f)?;
-            let bbr_profile = bbr_profile(&mut f)?;
-            let mux = mux_option(&mut f)?;
-            ListenerKind::Tuic(tuic_server(&mut f, tls, bbr_profile, mux)?)
+    let kind = if v2ray_quic::requested(type_name, &f)? {
+        v2ray_quic::server(type_name, &mut f)?
+    } else {
+        match type_name.as_str() {
+            "http" => ListenerKind::Http(proxy_server(&mut f, false)?),
+            "socks" => ListenerKind::Socks(proxy_server(&mut f, true)?),
+            "mixed" => ListenerKind::Mixed(proxy_server(&mut f, true)?),
+            "redir" => ListenerKind::Redir,
+            "tproxy" => ListenerKind::TProxy {
+                udp: f.opt_bool("udp")?.unwrap_or(true),
+            },
+            "tunnel" => tunnel_listener(&mut f)?,
+            "shadowsocks" => ListenerKind::Shadowsocks(ss_server(&mut f)?),
+            "snell" => ListenerKind::Snell(snell_server(&mut f)?),
+            "vmess" => ListenerKind::Vmess(vmess_server(&mut f)?),
+            "vless" => ListenerKind::Vless(vless_server(&mut f)?),
+            "trojan" => ListenerKind::Trojan(trojan_server(&mut f)?),
+            "hysteria" => ListenerKind::Hysteria(hysteria_server(&mut f)?),
+            "hysteria2" => ListenerKind::Hysteria2(hysteria2_server(&mut f)?),
+            "hysteria2-realm" => ListenerKind::Hysteria2Realm(hysteria2_realm_server(&mut f)?),
+            "anytls" => ListenerKind::AnyTls(anytls_server(&mut f)?),
+            "mieru" => ListenerKind::Mieru(mieru_server(&mut f, &binds)?),
+            "shadowquic" => ListenerKind::ShadowQuic(Box::new(shadowquic_server(&mut f)?)),
+            "naive" => ListenerKind::Naive(naive_server(&mut f, &binds)?),
+            "trusttunnel" => ListenerKind::TrustTunnel(trusttunnel_server(&mut f)?),
+            "masque" => ListenerKind::Masque(masque_server(&mut f)?),
+            "tuic" => {
+                let tls = quic_tls(&mut f)?;
+                let bbr_profile = bbr_profile(&mut f)?;
+                let mux = mux_option(&mut f)?;
+                ListenerKind::Tuic(tuic_server(&mut f, tls, bbr_profile, mux)?)
+            }
+            other => return skip(format!("listener type '{other}' is not implemented yet")),
         }
-        other => return skip(format!("listener type '{other}' is not implemented yet")),
     };
     let mut ignored = f.take_ignored();
     f.finish()?;
@@ -712,8 +692,15 @@ fn vmess_server(f: &mut Fields<'_>) -> R<VmessServer> {
         mux,
     })
 }
-
 fn vless_server(f: &mut Fields<'_>) -> R<VlessServer> {
+    vless_server_protected(f, false)
+}
+
+fn vless_server_for_quic(f: &mut Fields<'_>) -> R<VlessServer> {
+    vless_server_protected(f, true)
+}
+
+fn vless_server_protected(f: &mut Fields<'_>, protected: bool) -> R<VlessServer> {
     f.require("users");
     let users = user_list(f, "users", |u| {
         Ok(VlessUser {
@@ -726,7 +713,8 @@ fn vless_server(f: &mut Fields<'_>) -> R<VlessServer> {
     let decryption = (!decryption.is_empty() && decryption != "none").then_some(decryption);
     let xhttp = xhttp::xhttp(f)?;
     let security = tcp_security(f)?;
-    if matches!(security, TcpSecurity::Plain)
+    if !protected
+        && matches!(security, TcpSecurity::Plain)
         && decryption.is_none()
         && !f.boolean("allow-insecure")?
     {
@@ -747,6 +735,14 @@ fn vless_server(f: &mut Fields<'_>) -> R<VlessServer> {
 }
 
 fn trojan_server(f: &mut Fields<'_>) -> R<TrojanServer> {
+    trojan_server_protected(f, false)
+}
+
+fn trojan_server_for_quic(f: &mut Fields<'_>) -> R<TrojanServer> {
+    trojan_server_protected(f, true)
+}
+
+fn trojan_server_protected(f: &mut Fields<'_>, protected: bool) -> R<TrojanServer> {
     f.require("users");
     let users = user_list(f, "users", |u| {
         Ok(TrojanUser {
@@ -772,7 +768,11 @@ fn trojan_server(f: &mut Fields<'_>) -> R<TrojanServer> {
         None => None,
     };
     let security = tcp_security(f)?;
-    if matches!(security, TcpSecurity::Plain) && ss.is_none() && !f.boolean("allow-insecure")? {
+    if !protected
+        && matches!(security, TcpSecurity::Plain)
+        && ss.is_none()
+        && !f.boolean("allow-insecure")?
+    {
         return skip(
             "disallow using Trojan without any certificates/shadow-tls/res-tls/jls/reality/ss/allow-insecure config",
         );

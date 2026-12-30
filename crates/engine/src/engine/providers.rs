@@ -368,6 +368,7 @@ mod tests {
                 size_limit: 0,
             }),
             fallback: Vec::new(),
+            path_in_bundle: None,
             from_module: false,
             raw: Default::default(),
         }];

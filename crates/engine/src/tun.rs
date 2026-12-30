@@ -138,8 +138,14 @@ pub(crate) fn echo(
     });
 }
 
-fn ids<T: Copy + Into<u32>>(ids: &[T]) -> Vec<IdRange> {
-    ids.iter().map(|id| IdRange::single((*id).into())).collect()
+fn ids<T: Copy + Into<u32>>(ids: &[T], ranges: &[(T, T)]) -> Vec<IdRange> {
+    ids.iter()
+        .map(|&id| IdRange::single(id.into()))
+        .chain(ranges.iter().map(|&(start, end)| IdRange {
+            start: start.into(),
+            end: end.into(),
+        }))
+        .collect()
 }
 
 /// `parseTun`: the device takes the first address of the fake-ip range.
@@ -174,10 +180,13 @@ pub(crate) fn options_of(
             config.mtu
         },
         inet4_address: inet4.into_iter().collect(),
-        inet6_address: Prefix::parse(DEFAULT_INET6)
-            .filter(|_| ipv6)
-            .into_iter()
-            .collect(),
+        inet6_address: if !ipv6 {
+            Vec::new()
+        } else if let Some(addresses) = &config.inet6_address {
+            addresses.clone()
+        } else {
+            Prefix::parse(DEFAULT_INET6).into_iter().collect()
+        },
         auto_route: config.auto_route,
         strict_route: config.strict_route,
         route_address: config.route_address.clone(),
@@ -186,10 +195,10 @@ pub(crate) fn options_of(
         exclude_interface: config.exclude_interface.clone(),
         include_mac_address: config.include_mac_address.clone(),
         exclude_mac_address: config.exclude_mac_address.clone(),
-        include_uid: ids(&config.include_uid),
-        exclude_uid: ids(&config.exclude_uid),
-        exclude_src_port: ids(&config.exclude_src_port),
-        exclude_dst_port: ids(&config.exclude_dst_port),
+        include_uid: ids(&config.include_uid, &config.include_uid_range),
+        exclude_uid: ids(&config.exclude_uid, &config.exclude_uid_range),
+        exclude_src_port: ids(&config.exclude_src_port, &config.exclude_src_port_range),
+        exclude_dst_port: ids(&config.exclude_dst_port, &config.exclude_dst_port_range),
         dns_hijack: config.dns_hijack.clone(),
         udp_timeout: u64::try_from(config.udp_timeout)
             .ok()
@@ -447,6 +456,90 @@ mod tests {
             options_of(&config, None, false, &ResourceProfile::default())
                 .inet6_address
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn custom_v6_addresses_replace_the_default_and_respect_the_switch() {
+        let mut config = TunConfig {
+            inet6_address: Some(vec![cidr("fd00:1::1/126"), cidr("fd00:2::1/126")]),
+            ..TunConfig::default()
+        };
+        let resources = ResourceProfile::default();
+        assert_eq!(
+            options_of(&config, None, true, &resources).inet6_address,
+            config.inet6_address.clone().unwrap()
+        );
+        assert!(
+            options_of(&config, None, false, &resources)
+                .inet6_address
+                .is_empty()
+        );
+        config.inet6_address = Some(Vec::new());
+        assert!(
+            options_of(&config, None, true, &resources)
+                .inet6_address
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn linux_tun_options_combine_singletons_and_ranges() {
+        let text = "tun:\n  enable: true\n  include-uid: [1100]\n  include-uid-range: ['1200:1300']\n  \
+                    exclude-uid: [1201]\n  exclude-uid-range: ['1250:1260']\n  \
+                    exclude-src-port: [22]\n  exclude-src-port-range: ['1000:1010']\n  \
+                    exclude-dst-port: [53]\n  exclude-dst-port-range: ['5000:5010']\n";
+        let profile = concord_config::load_str(
+            text,
+            &concord_config::LoadOptions {
+                capabilities: concord_config::Capabilities {
+                    platform: concord_config::Platform::Linux,
+                    ..concord_config::Capabilities::default()
+                },
+                ..concord_config::LoadOptions::default()
+            },
+        )
+        .unwrap();
+        let options = options_of(&profile.tun, None, true, &ResourceProfile::default());
+        assert_eq!(
+            options.include_uid,
+            [
+                IdRange::single(1100),
+                IdRange {
+                    start: 1200,
+                    end: 1300
+                }
+            ]
+        );
+        assert_eq!(
+            options.exclude_uid,
+            [
+                IdRange::single(1201),
+                IdRange {
+                    start: 1250,
+                    end: 1260
+                }
+            ]
+        );
+        assert_eq!(
+            options.exclude_src_port,
+            [
+                IdRange::single(22),
+                IdRange {
+                    start: 1000,
+                    end: 1010
+                }
+            ]
+        );
+        assert_eq!(
+            options.exclude_dst_port,
+            [
+                IdRange::single(53),
+                IdRange {
+                    start: 5000,
+                    end: 5010
+                }
+            ]
         );
     }
 

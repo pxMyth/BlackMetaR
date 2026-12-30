@@ -31,14 +31,21 @@ pub(crate) struct SystemServers {
     platform: Arc<dyn Platform>,
     handed_over: Mutex<Option<Vec<SocketAddr>>>,
     refreshed: Mutex<Option<Refreshed>>,
+    leases: Mutex<HashMap<Arc<str>, Refreshed>>,
+    bound: Option<crate::dialer::BoundListener>,
 }
 
 impl SystemServers {
-    pub(crate) fn new(platform: Arc<dyn Platform>) -> Self {
+    pub(crate) fn new(
+        platform: Arc<dyn Platform>,
+        bound: Option<crate::dialer::BoundListener>,
+    ) -> Self {
         SystemServers {
             platform,
             handed_over: Mutex::new(None),
             refreshed: Mutex::new(None),
+            leases: Mutex::new(HashMap::new()),
+            bound,
         }
     }
 
@@ -52,6 +59,38 @@ impl SystemServers {
 
     pub(crate) fn flush(&self) {
         *lock(&self.refreshed) = None;
+        lock(&self.leases).clear();
+    }
+
+    fn lease(&self, interface: &Arc<str>) -> io::Result<Vec<SocketAddr>> {
+        let mut leases = lock(&self.leases);
+        if let Some(lease) = leases.get(interface.as_ref())
+            && lease.at.elapsed() < REFRESH
+        {
+            return Ok(lease.servers.clone());
+        }
+        let mut servers = self.platform.dhcp_dns(interface)?;
+        servers.retain(|addr| addr.is_ipv4() && concord_platform::is_global_unicast(addr.ip()));
+        leases.insert(
+            Arc::clone(interface),
+            Refreshed {
+                at: Instant::now(),
+                servers: servers.clone(),
+            },
+        );
+        Ok(servers)
+    }
+
+    fn is_listener(&self, addr: SocketAddr) -> bool {
+        self.bound
+            .as_ref()
+            .and_then(|bound| bound())
+            .is_some_and(|bound| {
+                let ip = concord_common::addr::unmap(addr.ip());
+                let local = concord_common::addr::unmap(bound.ip());
+                bound.port() == addr.port()
+                    && (ip == local || (local.is_unspecified() && self.platform.is_local_ip(ip)))
+            })
     }
 
     /// `None` when the only servers the system names are the core's own TUN.
@@ -82,6 +121,61 @@ pub(crate) fn udp_client(shared: &Arc<Shared>, addr: SocketAddr) -> ClientRef {
         Address::Socket(addr),
         Arc::new(connector),
     ))
+}
+
+pub(crate) struct DhcpClient {
+    interface: Arc<str>,
+    servers: Arc<SystemServers>,
+    connector: Arc<Connector>,
+}
+
+impl DhcpClient {
+    pub(crate) fn new(interface: &str, shared: Arc<Shared>, servers: Arc<SystemServers>) -> Self {
+        let interface: Arc<str> = Arc::from(interface);
+        let connector = Arc::new(Connector::new(
+            shared,
+            Via::Interface(interface.clone()),
+            None,
+        ));
+        Self {
+            interface,
+            servers,
+            connector,
+        }
+    }
+}
+
+#[async_trait]
+impl Client for DhcpClient {
+    async fn exchange(&self, req: &Message, cx: Cx) -> io::Result<Message> {
+        let servers = self
+            .servers
+            .lease(&self.interface)
+            .map_err(|err| io::Error::new(err.kind(), format!("{}: {err}", self.address())))?;
+        let mut clients: Vec<ClientRef> = Vec::new();
+        for addr in servers {
+            if !self.servers.is_listener(addr) {
+                clients.push(Arc::new(PlainClient::new(
+                    Transport::Udp,
+                    Address::Socket(addr),
+                    self.connector.clone(),
+                )));
+            }
+        }
+        if clients.is_empty() {
+            return Err(io::Error::other(format!(
+                "{}: no usable DHCPv4 DNS servers",
+                self.address()
+            )));
+        }
+        batch_exchange(&clients, req, cx)
+            .await
+            .map(|batch| batch.msg)
+    }
+
+    fn address(&self) -> String {
+        format!("dhcp://{}", self.interface)
+    }
 }
 
 pub(crate) struct SystemClient {

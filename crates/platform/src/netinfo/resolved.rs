@@ -11,6 +11,46 @@ pub fn system_upstreams(tun: &[IpAddr]) -> Option<Vec<SocketAddr>> {
     servers(super::system_dns(), uplinks, tun)
 }
 
+#[cfg(linux_host)]
+pub fn dhcp_dns(interface: &str) -> std::io::Result<Vec<SocketAddr>> {
+    let Some(index) = super::ifaces::index_of(interface) else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "interface not found",
+        ));
+    };
+    let mut addresses = Vec::new();
+    super::ifaces::walk(|name, flags, addr, _| {
+        if name.to_bytes() == interface.as_bytes() && flags & libc::IFF_UP as u32 != 0 {
+            addresses.push(addr);
+        }
+    });
+    if addresses.is_empty() {
+        return Ok(Vec::new());
+    }
+    // networkd removes this file on lease loss; resolved's link DNS also includes static servers.
+    let lease = match std::fs::read_to_string(format!("/run/systemd/netif/leases/{index}")) {
+        Ok(lease) => lease,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => return Err(err),
+    };
+    Ok(lease_dns(&lease, &addresses))
+}
+
+fn lease_dns(lease: &str, addresses: &[IpAddr]) -> Vec<SocketAddr> {
+    let field = |key| lease.lines().find_map(|line| line.strip_prefix(key));
+    let address = field("ADDRESS=").and_then(|value| value.parse::<Ipv4Addr>().ok());
+    if !address.is_some_and(|ip| addresses.contains(&IpAddr::V4(ip))) {
+        return Vec::new();
+    }
+    field("DNS=")
+        .unwrap_or_default()
+        .split_ascii_whitespace()
+        .filter_map(|ip| ip.parse::<Ipv4Addr>().ok())
+        .map(|ip| SocketAddr::new(ip.into(), 53))
+        .collect()
+}
+
 /// systemd-resolved hands what its stub is asked to the link that holds `~.`, which is a TUN of
 /// the core's once its routes are in, and lists that link's servers among its uplinks. `tun` is
 /// what the routes pointed it at: an address that merely shares the device's prefix can be a
@@ -52,6 +92,18 @@ mod tests {
 
     fn read(configured: &[&str], uplinks: &[&str], tun: &[IpAddr]) -> Vec<SocketAddr> {
         servers(list(configured), || list(uplinks), tun).unwrap()
+    }
+
+    #[test]
+    fn only_dns_from_an_installed_dhcpv4_address_is_returned() {
+        let lease = "ADDRESS=192.0.2.2\nDNS=192.0.2.53 198.51.100.53\n";
+        let assigned = ["192.0.2.2".parse().unwrap()];
+        assert_eq!(
+            lease_dns(lease, &assigned),
+            list(&["192.0.2.53", "198.51.100.53"])
+        );
+        assert!(lease_dns(lease, &["192.0.2.3".parse().unwrap()]).is_empty());
+        assert!(lease_dns("ADDRESS=192.0.2.2\nSTATIC_DNS=192.0.2.1", &assigned).is_empty());
     }
 
     #[test]

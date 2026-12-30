@@ -106,7 +106,7 @@ fn default_home() -> Option<PathBuf> {
 
 pub async fn run(control: Arc<Control>, options: Options) -> ExitCode {
     let controller_stop = CancellationToken::new();
-    let controller = tokio::spawn(concord_controller::serve(
+    let controller = tokio::spawn(concord_controller::serve_standalone(
         Arc::clone(&control),
         controller_stop.clone(),
     ));
@@ -189,9 +189,10 @@ async fn load(control: &Control, options: &Options, home: &Path) -> Result<(), S
         Some(config) => absolute(config).map_err(|err| err.to_string())?,
         None => home.join(CONFIG_FILE),
     };
-    let applied = match control
-        .reload_profile_as(concord_api::Origin::Host, concord_api::Reload::Started)
-        .await
+    let applied = match Box::pin(
+        control.reload_profile_as(concord_api::Origin::Host, concord_api::Reload::Started),
+    )
+    .await
     {
         Ok(applied) => applied,
         // A profile that loads but cannot be built falls back while no config is in force: the

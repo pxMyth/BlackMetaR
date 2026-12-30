@@ -127,6 +127,13 @@ impl Flows {
         lock(&self.held).get_or_insert_default();
     }
 
+    pub(super) fn take_held(&self) -> Vec<BoxStream> {
+        lock(&self.held)
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+
     pub(super) fn forward(&self) {
         self.forward.store(true, Ordering::Relaxed);
     }

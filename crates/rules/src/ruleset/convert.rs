@@ -28,6 +28,8 @@ pub enum CompileSetError {
     Empty,
     #[error("rule set is not a readable mrs file")]
     Invalid,
+    #[error("rule set is not a readable or supported SRS file")]
+    InvalidSrs,
     #[error("rule set exceeds size limit: {0}")]
     Budget(
         #[source]
@@ -40,7 +42,7 @@ impl CompileSetError {
     pub fn code(self) -> &'static str {
         match self {
             CompileSetError::Empty => "rule_set_empty",
-            CompileSetError::Invalid => "rule_set_invalid",
+            CompileSetError::Invalid | CompileSetError::InvalidSrs => "rule_set_invalid",
             CompileSetError::Budget(_) => "rule_set_too_large",
         }
     }

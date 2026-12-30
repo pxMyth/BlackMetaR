@@ -56,6 +56,56 @@ impl ControllerCors {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ControllerListeners {
+    pub https: String,
+    pub unix: String,
+    pub pipe: String,
+    pub doh: String,
+    pub tls: ControllerTlsInput,
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct ControllerTlsInput {
+    pub certificate: String,
+    pub private_key: String,
+    pub client_auth_type: String,
+    pub client_auth_cert: String,
+    pub invalid_field: Option<&'static str>,
+}
+
+impl std::fmt::Debug for ControllerTlsInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ControllerTlsInput").finish_non_exhaustive()
+    }
+}
+
+impl ControllerTlsInput {
+    pub(crate) fn read(map: &Map, report: &mut crate::report::LoadReport) -> Self {
+        let mut f = Fields::new(map, "tls", false);
+        let invalid_field = [
+            "certificate",
+            "private-key",
+            "client-auth-type",
+            "client-auth-cert",
+        ]
+        .into_iter()
+        .find(|key| {
+            map.get(*key)
+                .is_some_and(|v| !v.is_null() && !v.is_string())
+        });
+        let inputs = Self {
+            certificate: text_or_skipped(&mut f, "certificate"),
+            private_key: text_or_skipped(&mut f, "private-key"),
+            client_auth_type: text_or_skipped(&mut f, "client-auth-type"),
+            client_auth_cert: text_or_skipped(&mut f, "client-auth-cert"),
+            invalid_field,
+        };
+        report.report_ignored("", &f.take_ignored());
+        inputs
+    }
+}
+
 /// What a reload can leave as it is of the global listeners; `authentication` it always replaces.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListenSettings {
@@ -108,6 +158,7 @@ pub struct General {
     pub geo_auto_update: bool,
     pub geo_update_interval: u32,
     pub external_controller: String,
+    pub controller_listeners: ControllerListeners,
     pub secret: String,
     pub external_controller_cors: ControllerCors,
     pub external_ui: String,
@@ -139,6 +190,7 @@ impl Default for General {
             geo_auto_update: false,
             geo_update_interval: 24,
             external_controller: String::new(),
+            controller_listeners: ControllerListeners::default(),
             secret: String::new(),
             external_controller_cors: ControllerCors::default(),
             external_ui: String::new(),
@@ -236,6 +288,10 @@ impl General {
         general.geo_update_interval =
             f.loose("geo-update-interval", general.geo_update_interval)?;
         general.external_controller = f.string("external-controller")?;
+        general.controller_listeners.https = text_or_skipped(&mut f, "external-controller-tls");
+        general.controller_listeners.unix = text_or_skipped(&mut f, "external-controller-unix");
+        general.controller_listeners.pipe = text_or_skipped(&mut f, "external-controller-pipe");
+        general.controller_listeners.doh = text_or_skipped(&mut f, "external-doh-server");
         general.secret = f.string("secret")?;
         general.external_ui = text_or_skipped(&mut f, "external-ui");
         general.external_ui_name = text_or_skipped(&mut f, "external-ui-name");

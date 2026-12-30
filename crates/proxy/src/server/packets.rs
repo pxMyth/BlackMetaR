@@ -27,14 +27,14 @@ pub(super) const UDP_IDLE: Duration = Duration::from_secs(300);
 
 /// Shared handle to an [`IdleSession`] timer so an async writer can renew on write completion.
 #[derive(Clone)]
-pub(super) struct IdleTimer(Arc<Mutex<Pin<Box<Sleep>>>>);
+pub(crate) struct IdleTimer(Arc<Mutex<Pin<Box<Sleep>>>>);
 
 impl IdleTimer {
     fn new() -> Self {
         IdleTimer(Arc::new(Mutex::new(Box::pin(tokio::time::sleep(UDP_IDLE)))))
     }
 
-    pub(super) fn touch(&self) {
+    pub(crate) fn touch(&self) {
         lock(&self.0)
             .as_mut()
             .reset(tokio::time::Instant::now() + UDP_IDLE);
@@ -42,7 +42,7 @@ impl IdleTimer {
 }
 
 /// Sends replies for one server-side QUIC UDP session (Hysteria2 or TUIC).
-pub(super) trait UdpSender: Send + Sync {
+pub(crate) trait UdpSender: Send + Sync {
     /// As [`PacketSession::poll_send_slice`].
     fn poll_send(
         &self,
@@ -56,14 +56,14 @@ pub(super) trait UdpSender: Send + Sync {
 }
 
 /// A server-side QUIC UDP session backed by [`Inbox`] that expires after [`UDP_IDLE`].
-pub(super) struct IdleSession<S> {
+pub(crate) struct IdleSession<S> {
     sender: S,
     inbox: InboxSlot,
     idle: IdleTimer,
 }
 
 impl<S: UdpSender> IdleSession<S> {
-    pub(super) fn new(inbox: Inbox, build: impl FnOnce(IdleTimer) -> S) -> Self {
+    pub(crate) fn new(inbox: Inbox, build: impl FnOnce(IdleTimer) -> S) -> Self {
         let idle = IdleTimer::new();
         let sender = build(idle.clone());
         IdleSession {
@@ -140,7 +140,7 @@ pub(super) async fn serve<E: Encoder, D: Decoder>(
 }
 
 /// The same for a protocol whose stream is already a packet session.
-pub(super) async fn serve_session(
+pub(crate) async fn serve_session(
     session: Arc<dyn PacketSession>,
     inbound: InboundInfo,
     src: SocketAddr,

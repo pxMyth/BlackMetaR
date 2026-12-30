@@ -148,6 +148,11 @@ mod claims {
 
         async fn answer(&self, host: &str, query: &[u8]) -> io::Result<Vec<u8>>;
 
+        async fn answer_explicit_tailscale(&self, node: &str, query: &[u8]) -> io::Result<Vec<u8>> {
+            let _ = (node, query);
+            Err(io::ErrorKind::NotConnected.into())
+        }
+
         /// Returns once the network has said what it holds, however long that takes.
         async fn settled(&self);
     }

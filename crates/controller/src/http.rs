@@ -66,9 +66,9 @@ pub fn retired() -> Response<Body> {
     response
 }
 
-/// A route mihomo has and Concord deliberately leaves out.
+/// A route mihomo has and this core deliberately leaves out.
 pub fn unsupported() -> Response<Body> {
-    error(StatusCode::NOT_IMPLEMENTED, "not supported by Concord")
+    error(StatusCode::NOT_IMPLEMENTED, "not supported by BlackMetaR")
 }
 
 /// The path as segments, each percent-decoded as chi's `getEscapeParam` does.
@@ -126,6 +126,10 @@ pub fn authorized(secret: &str, headers: &HeaderMap, uri: &http::Uri) -> bool {
     {
         return same(&token, secret);
     }
+    bearer_authorized(secret, headers)
+}
+
+pub fn bearer_authorized(secret: &str, headers: &HeaderMap) -> bool {
     let header = headers
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())

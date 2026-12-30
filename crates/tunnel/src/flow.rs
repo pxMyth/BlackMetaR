@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use concord_common::addr::{join_host_port, unmap};
 use concord_common::mesh::TAILSCALE;
+use concord_common::meta::SniffedProtocol;
 use concord_common::{
     Address, CORE_NAME, ConnMeta, ConnTiming, DialCx, DialEnv, DnsMode, FlowKey, FlowMeta, Host,
     HttpFacts, InboundKind, Initiator, ProcessInfo, RouteState,
@@ -48,6 +49,7 @@ pub(crate) struct FlowState {
     pub port: u16,
     pub dns_mode: Option<DnsMode>,
     pub sniff_host: Option<Host>,
+    pub sniffed_protocol: Option<SniffedProtocol>,
     pub special_proxy: Option<Arc<str>>,
     pub special_rules: Option<Arc<str>>,
     pub rematch_name: Option<Arc<str>>,
@@ -130,6 +132,7 @@ impl FlowState {
             port,
             dns_mode: None,
             sniff_host: None,
+            sniffed_protocol: None,
             special_proxy,
             special_rules,
             rematch_name: None,
@@ -197,11 +200,13 @@ impl FlowState {
             dst_port: self.port,
             dns_mode: &mut self.dns_mode,
             sniff_host: &mut self.sniff_host,
+            protocol: &mut self.sniffed_protocol,
         }
     }
 
     pub fn route_state(&self) -> RouteState {
         RouteState {
+            sniffed_protocol: self.sniffed_protocol,
             host: self.rule_host().cloned(),
             dialed: self.sniff_host.as_ref().and(self.host.clone()),
             ip: self.dst_ip,

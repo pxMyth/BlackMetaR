@@ -137,6 +137,17 @@ fn real(entries: Vec<SnifferEntry>) -> Dispatcher {
     })
 }
 
+fn candidates(dispatcher: &Dispatcher, port: u16) -> Vec<Candidate<'_>> {
+    dispatcher
+        .tcp_entries(port)
+        .map(|entry| Candidate {
+            transport: &entry.transport,
+            override_dest: entry.override_dest,
+            want: 1,
+        })
+        .collect()
+}
+
 const SEGMENT: &[u8] = b"0123456789";
 
 fn failures(dispatcher: &Dispatcher, meta: &Meta) -> Option<u8> {
@@ -245,18 +256,14 @@ async fn feed_loop() {
         let start = Instant::now();
 
         let result = dispatcher
-            .sniff_domain(
-                &mut reader,
-                &mut head,
-                dispatcher.tcp_candidates(80).collect(),
-            )
+            .sniff_stream(&mut reader, &mut head, candidates(&dispatcher, 80))
             .await;
 
         match (case.host, case.error) {
             (Some(host), _) => assert_eq!(
                 result,
                 Ok((
-                    ValidatedHost::parse(host.to_string()).unwrap(),
+                    StreamMatch::Domain(ValidatedHost::parse(host.to_string()).unwrap()),
                     DestOverride::ReplaceHost
                 )),
                 "{}",
@@ -269,6 +276,76 @@ async fn feed_loop() {
         assert_eq!(reader.chunks.len(), case.chunks_left, "{}", case.name);
         assert_eq!(head.len(), case.buffered, "{}", case.name);
         assert_eq!(start.elapsed(), Duration::ZERO, "{} waited", case.name);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn tcp_dns_is_a_label_only_and_keeps_the_entire_read_ahead() {
+    let dispatcher = real(vec![entry(
+        SnifferKind::Classify(SniffedProtocol::Dns),
+        true,
+    )]);
+    let query = b"\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x01a\x00\x00\x01\x00\x01";
+    let mut frame = (query.len() as u16).to_be_bytes().to_vec();
+    frame.extend_from_slice(query);
+    frame.extend_from_slice(b"read-ahead");
+    let mut meta = Meta::new(53);
+    let before = meta.dst_ip;
+    meta.dns_mode = Some(DnsMode::RedirHost);
+    let mut head = Vec::new();
+    let mut reader = ChunkedReader::new(&[&frame[..1], &frame[1..7], &frame[7..]]);
+    assert!(
+        !dispatcher
+            .sniff_tcp(&mut reader, &mut head, &mut meta.target())
+            .await
+    );
+    assert_eq!(head, frame);
+    assert_eq!(meta.protocol, Some(SniffedProtocol::Dns));
+    assert_eq!(meta.dst_ip, before);
+    assert_eq!(meta.dns_mode, Some(DnsMode::RedirHost));
+    assert_eq!(meta.host, None);
+    assert_eq!(meta.sniff_host, None);
+    assert_eq!(failures(&dispatcher, &meta), None);
+}
+
+#[test]
+fn udp_classification_requires_an_enabled_protocol_an_eligible_target_and_a_matching_port() {
+    let stun = b"\x00\x01\x00\x00\x21\x12\xa4\x42abcdefghijkl";
+    let stun_entry = entry(SnifferKind::Classify(SniffedProtocol::Stun), true);
+    let live = real(vec![stun_entry.clone()]);
+    for (dispatcher, port, expected) in [
+        (&live, 3478, Some(SniffedProtocol::Stun)),
+        (&live, 5349, None),
+        (&real(vec![]), 3478, None),
+        (
+            &Dispatcher::new(DispatcherConfig {
+                sniffers: vec![stun_entry.clone()],
+                parse_pure_ip: true,
+                ..Default::default()
+            }),
+            3478,
+            None,
+        ),
+        (
+            &Dispatcher::new(DispatcherConfig {
+                enable: true,
+                sniffers: vec![stun_entry],
+                parse_pure_ip: true,
+                skip_dst: vec![Arc::new(IpFn(|_: IpAddr| true))],
+                ..Default::default()
+            }),
+            3478,
+            None,
+        ),
+    ] {
+        let mut meta = Meta::new(port);
+        let ip = meta.dst_ip;
+        dispatcher.sniff_udp_protocol(stun, &mut meta.target());
+        assert_eq!(meta.protocol, expected);
+        assert_eq!(meta.dst_ip, ip);
+        assert_eq!(meta.host, None);
+        assert_eq!(meta.sniff_host, None);
+        assert_eq!(meta.dns_mode, None);
     }
 }
 
@@ -333,17 +410,13 @@ async fn reads_the_smallest_candidate_request_next() {
     let mut head = Vec::new();
 
     let result = dispatcher
-        .sniff_domain(
-            &mut reader,
-            &mut head,
-            dispatcher.tcp_candidates(80).collect(),
-        )
+        .sniff_stream(&mut reader, &mut head, candidates(&dispatcher, 80))
         .await;
 
     assert_eq!(
         result,
         Ok((
-            ValidatedHost::parse("fast.example.com".to_string()).unwrap(),
+            StreamMatch::Domain(ValidatedHost::parse("fast.example.com".to_string()).unwrap()),
             DestOverride::KeepOriginal
         ))
     );
@@ -361,17 +434,13 @@ async fn continues_after_an_invalid_host() {
     let mut head = Vec::new();
 
     let result = dispatcher
-        .sniff_domain(
-            &mut reader,
-            &mut head,
-            dispatcher.tcp_candidates(80).collect(),
-        )
+        .sniff_stream(&mut reader, &mut head, candidates(&dispatcher, 80))
         .await;
 
     assert_eq!(
         result,
         Ok((
-            ValidatedHost::parse("example.com".to_string()).unwrap(),
+            StreamMatch::Domain(ValidatedHost::parse("example.com".to_string()).unwrap()),
             DestOverride::KeepOriginal
         ))
     );

@@ -9,7 +9,9 @@ use concord_config::dns::{
 };
 use concord_config::hosts::HostsConfig;
 
-use crate::client::{ClientRef, DisableTypes, EcsClient, NodeClient, Params, RcodeClient};
+use crate::client::{
+    ClientRef, DisableTypes, EcsClient, NodeClient, Params, RcodeClient, TailscaleClient,
+};
 use crate::dialer::{BoundListener, Connector, Shared, Via};
 use crate::doh::{DohClient, DohTarget};
 use crate::doh3::{Doh3Client, PreferH3Client};
@@ -23,7 +25,7 @@ use crate::matchers::{CidrSet, FilterRule, GeoFallback, Skipper, domain_matchers
 use crate::plain::{PlainClient, Transport};
 use crate::resolver::cache_capacity;
 use crate::resolver::{Group, GroupParts, PolicyItem};
-use crate::system::{SystemClient, SystemServers, udp_client};
+use crate::system::{DhcpClient, SystemClient, SystemServers, udp_client};
 use crate::trie::{DomainSet, DomainTrie};
 use crate::{DnsError, DomainMatch, IpMatch, RuleEnv};
 
@@ -47,6 +49,7 @@ struct Builder<'a> {
     fallback: Vec<ClientRef>,
     any_empty: bool,
     system_client: Option<ClientRef>,
+    mesh: Option<Arc<dyn concord_common::mesh::MeshClaims>>,
     rules: &'a dyn RuleEnv,
     raw: HashMap<String, ClientRef>,
     all: Vec<ClientRef>,
@@ -66,6 +69,7 @@ impl<'a> Builder<'a> {
             system_client: None,
             shared,
             rules: deps.rules.as_ref(),
+            mesh: deps.mesh.clone(),
             raw: HashMap::new(),
             all: Vec::new(),
             bootstrap: None,
@@ -144,11 +148,20 @@ impl<'a> Builder<'a> {
                     Arc::new(DohClient::new(target, connector, &params).map_err(failed)?)
                 }
             }
-            UpstreamScheme::System | UpstreamScheme::Dhcp(_) => self.system_client(),
+            UpstreamScheme::System => self.system_client(),
+            UpstreamScheme::Dhcp(interface) => Arc::new(DhcpClient::new(
+                interface,
+                Arc::clone(&self.shared),
+                Arc::clone(&self.system),
+            )),
             UpstreamScheme::Rcode(code) => Arc::new(RcodeClient::new(rcode_of(*code), &up.host)),
             UpstreamScheme::EasyTier => {
                 Arc::new(NodeClient::new(&up.host, Arc::clone(&self.shared)))
             }
+            UpstreamScheme::Tailscale => Arc::new(TailscaleClient {
+                node: up.host.clone(),
+                mesh: self.mesh.clone(),
+            }),
             UpstreamScheme::Quic => Arc::new(
                 DoqClient::new(up.host.clone(), up.port, connector, &params)
                     .map_err(|err| unbuilt(up, err))?,
@@ -367,7 +380,7 @@ impl Resolver {
         previous: Option<&Resolver>,
         bound: Option<BoundListener>,
     ) -> Result<Arc<Self>, DnsError> {
-        let system = Arc::new(SystemServers::new(deps.platform.clone()));
+        let system = Arc::new(SystemServers::new(deps.platform.clone(), bound.clone()));
         let own = match &deps.mesh {
             Some(_) => {
                 let own = deps.for_own_lookups();

@@ -166,6 +166,11 @@ pub trait Platform: Send + Sync + 'static {
         Some(Vec::new())
     }
 
+    /// DNS supplied by an active DHCPv4 lease on `interface`, never effective or system DNS.
+    fn dhcp_dns(&self, _interface: &str) -> std::io::Result<Vec<SocketAddr>> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+
     fn fd_pressure(&self) -> bool {
         false
     }

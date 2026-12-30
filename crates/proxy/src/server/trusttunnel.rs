@@ -11,14 +11,14 @@ use concord_common::serve::{
 };
 use concord_common::{Address, InboundKind};
 use concord_config::listener::TrustTunnelServer;
-use concord_transport::connect::{ConnectLimits, Responder};
+use concord_transport::connect::{ConnectLimits, Opening, Responder, open_with_h1_status};
 use concord_transport::server::MAX_REQUEST_HEAD;
 use http::header::{PROXY_AUTHENTICATE, PROXY_AUTHORIZATION};
 use http::{HeaderMap, HeaderValue, Method, Request, StatusCode};
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 
-use super::connect::{self, BasicUsers as Users, ConnectServer, Quic, Session, TcpFront};
+use super::connect::{BasicUsers as Users, ConnectServer, Quic, Session, TcpFront};
 use super::mux::Mux;
 use super::{ServerEnv, ServerError, TlsSetup, flows, quic};
 use crate::quic::controller;
@@ -110,7 +110,11 @@ pub(super) fn build(
     if server.networks.tcp {
         protocol.stream = Some(Arc::new(Tcp {
             users: users.clone(),
-            front: TcpFront::new(Some(&server.tls), vec![b"h2".to_vec()], env)?,
+            front: TcpFront::new(
+                Some(&server.tls),
+                vec![b"h2".to_vec(), b"http/1.1".to_vec()],
+                env,
+            )?,
         }));
     }
     if server.networks.udp {
@@ -131,8 +135,23 @@ struct Tcp {
 impl StreamService for Tcp {
     fn serve(self: Arc<Self>, stream: TcpStream, peer: Peer, cx: Arc<InboundCx>) -> ServeFuture {
         Box::pin(async move {
-            if let Some(stream) = self.front.accept(stream).await {
-                connect::h2(stream, Session::new(&self.users, peer, &cx)).await;
+            let Some(stream) = self.front.accept(stream).await else {
+                return;
+            };
+            let Ok(Ok(opening)) = tokio::time::timeout(
+                HANDSHAKE_TIMEOUT,
+                open_with_h1_status(stream, Users::LIMITS),
+            )
+            .await
+            else {
+                return;
+            };
+            let session = Session::new(&self.users, peer, &cx);
+            match opening {
+                Opening::H2(stream) => super::connect::h2(stream, session).await,
+                Opening::H1(request, responder) => {
+                    Users::answer(session, *request, responder).await;
+                }
             }
         })
     }

@@ -194,6 +194,61 @@ impl Server {
     }
 }
 
+async fn h1_status(server: &Server, credentials: &str) -> String {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let near = TcpStream::connect(addr).await.unwrap();
+    let (far, src) = listener.accept().await.unwrap();
+    let serve = server
+        .stream
+        .clone()
+        .serve(far, Peer { src, local: addr }, server.cx.clone());
+    tokio::spawn(serve);
+    let mut tls = client_tls();
+    tls.alpn_protocols = vec![b"http/1.1".to_vec()];
+    let connector = tokio_rustls::TlsConnector::from(Arc::new(tls));
+    let mut stream = connector
+        .connect("localhost".try_into().unwrap(), near)
+        .await
+        .unwrap();
+    assert_eq!(
+        stream.get_ref().1.alpn_protocol(),
+        Some(b"http/1.1".as_slice())
+    );
+    let auth = STANDARD.encode(credentials);
+    let request = format!(
+        "CONNECT target.example:443 HTTP/1.1\r\nHost: target.example:443\r\nProxy-Authorization: Basic {auth}\r\n\r\n"
+    );
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut status = String::new();
+    timeout(SOON, BufReader::new(stream).read_line(&mut status))
+        .await
+        .unwrap()
+        .unwrap();
+    status
+}
+
+#[tokio::test]
+async fn http1_connect_uses_trusttunnel_authentication_and_routes_the_target() {
+    let server = Server::start();
+    assert!(
+        h1_status(&server, "alice:wrong")
+            .await
+            .starts_with("HTTP/1.1 407")
+    );
+    assert!(server.untouched());
+    assert!(
+        h1_status(&server, "alice:one")
+            .await
+            .starts_with("HTTP/1.1 200")
+    );
+    until("HTTP/1.1 stream admitted", || !server.untouched()).await;
+    let handed = lock(&server.handed.tcp);
+    assert_eq!(handed[0].0.dst, Address::new("target.example", 443));
+}
+
 enum Wire {
     H2 {
         h2: h2::client::SendRequest<Bytes>,

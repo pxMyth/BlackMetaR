@@ -73,7 +73,7 @@ impl Authenticated {
 }
 
 enum Exchange {
-    H1(BoxStream, Option<&'static str>),
+    H1(BoxStream, Option<&'static str>, bool),
     H2(SendResponse<Bytes>, h2::RecvStream, Counted),
     H3(
         Box<(H3Upload<ServerSend>, ServerRecv)>,
@@ -95,7 +95,7 @@ pub struct Responder(Exchange);
 impl Responder {
     pub async fn accept(self, headers: HeaderMap) -> io::Result<BoxStream> {
         match self.0 {
-            Exchange::H1(mut stream, _) => {
+            Exchange::H1(mut stream, _, _) => {
                 h1::accept(&mut stream, headers).await?;
                 Ok(stream)
             }
@@ -119,7 +119,7 @@ impl Responder {
 
     pub async fn accept_tunnel(self, headers: HeaderMap) -> io::Result<Tunnel> {
         let datagrams = match self.0 {
-            Exchange::H1(mut stream, Some(protocol)) => {
+            Exchange::H1(mut stream, Some(protocol), _) => {
                 h1::switch(&mut stream, protocol, &headers).await?;
                 let datagrams = None;
                 return Ok(Tunnel { stream, datagrams });
@@ -131,14 +131,13 @@ impl Responder {
         Ok(Tunnel { stream, datagrams })
     }
 
-    /// Over HTTP/1.1 it ends the connection, and says why only where tunnels are served, as
-    /// sing-box does.
+    /// Over HTTP/1.1 it ends the connection, writing the status only when enabled.
     pub async fn refuse(self, status: StatusCode, mut headers: HeaderMap) -> io::Result<()> {
         headers.insert(header::CONTENT_LENGTH, HeaderValue::from_static("0"));
         let response = response(status, headers);
         match self.0 {
-            Exchange::H1(mut stream, protocol) => {
-                if protocol.is_some() {
+            Exchange::H1(mut stream, _, send_status) => {
+                if send_status {
                     h1::refuse(&mut stream, status, response.headers()).await?;
                 }
                 stream.shutdown().await
@@ -172,7 +171,20 @@ pub enum Opening {
 }
 
 /// The caller bounds the wait.
-pub async fn open(mut stream: BoxStream, limits: ConnectLimits) -> io::Result<Opening> {
+pub async fn open(stream: BoxStream, limits: ConnectLimits) -> io::Result<Opening> {
+    open_inner(stream, limits, limits.protocol.is_some()).await
+}
+
+/// Like [`open`], but also sends refusal statuses to plain HTTP/1.1 CONNECT clients.
+pub async fn open_with_h1_status(stream: BoxStream, limits: ConnectLimits) -> io::Result<Opening> {
+    open_inner(stream, limits, true).await
+}
+
+async fn open_inner(
+    mut stream: BoxStream,
+    limits: ConnectLimits,
+    send_status: bool,
+) -> io::Result<Opening> {
     let (is_h2, read) = read_preface(&mut stream).await?;
     if is_h2 {
         return Ok(Opening::H2(Box::new(PeekedStream::new(read, stream))));
@@ -182,7 +194,7 @@ pub async fn open(mut stream: BoxStream, limits: ConnectLimits) -> io::Result<Op
     let head = reader.read_head(&mut stream).await?;
     let stream: BoxStream = Box::new(PeekedStream::new(reader.into_rest(), stream));
     let request = h1::parse(&head, limits.protocol.is_some());
-    let responder = Responder(Exchange::H1(stream, limits.protocol));
+    let responder = Responder(Exchange::H1(stream, limits.protocol, send_status));
     let Some(request) = request else {
         let status = StatusCode::BAD_REQUEST;
         responder.refuse(status, HeaderMap::new()).await?;
